@@ -2,9 +2,7 @@
 
 # craft-vba
 
-The WinSafe dependency move is prepared locally for review. Its pinned revision,
-complete source comparison and publication requirements are documented in
-[the migration audit](docs/winsafe-migration.md).
+The active migration uses unmodified crates.io WinSafe 0.0.29 with the added APIs in `craft-win32`. Earlier SDK-fork instructions are historical. From the craft-libs root, build with `cargo build -p craft-vba` and run the preserved suite with `cargo test -p craft-vba -p craft-vba-bridge`. Rust 1.95 or later is required. The standalone installation notes below describe the original release route; this migration has not been released.
 
 > Experimental integration checkout: use the matching modified GridCraft v63 host (documentEvents 2, debugger 4, UserForms 14, runtime checkpoint 22). ADO/COM remain bounded adapters; this is not full VBA/VBE compatibility.
 VBA macros for the craft apps (GridCraft, DeckCraft and WordCraft), as an add-in that runs in its own
@@ -25,7 +23,7 @@ It speaks the craft plugin protocol (JSON-RPC 2.0 over standard input and output
 line), version 1.1. Everything comes from the published specifications and public documentation
 (clean room).
 
-## Installing
+## Historical standalone installation
 
 In GridCraft, open **File › Options › Add-ins**, type `sirmmo/craft-vba` in **Install from GitHub**
 and confirm. GridCraft downloads the release zip for your computer (macOS Apple silicon or Intel,
