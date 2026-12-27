@@ -191,7 +191,7 @@ mod tests {
     use serde_json::json;
     #[test]
     fn nested_edits_target_only_direct_properties_and_remove_subtrees_losslessly() {
-        let raw = include_str!("../../../examples/vba/ContainerDemo.frm").replace('\n', "\r\n");
+        let raw = include_str!("../fixtures/ContainerDemo.frm").replace('\n', "\r\n");
         let mut d = Document::parse(raw.clone()).unwrap();
         let find = |d: &Document, n: &str| d.form.controls.iter().position(|c| c.name == n).unwrap();
         let frame = find(&d, "Customers");

@@ -271,16 +271,17 @@ pub fn invoke_put_indexed(object: &w::IDispatch, name: &str, indexes: &[&Value],
 
 #[cfg(test)]
 mod tests {
-    use super::{Value, co};
+    use super::{Value, co, w};
     #[test]
-    fn nothing_round_trip_keeps_null_separate_from_empty() {
+    fn nothing_round_trip_keeps_null_separate_from_empty() -> w::HrResult<()> {
         let value = Value::nothing();
         let copy = value.clone();
         assert!(matches!(copy, Value::Nothing));
-        let raw = value.to_raw().unwrap();
+        let raw = value.to_raw()?;
         assert_eq!(raw.vt(), co::VT::DISPATCH);
-        assert!(matches!(Value::from_raw(&raw).unwrap(), Value::Nothing));
-        let empty = Value::Empty.to_raw().unwrap();
-        assert!(matches!(Value::from_raw(&empty).unwrap(), Value::Empty));
+        assert!(matches!(Value::from_raw(&raw)?, Value::Nothing));
+        let empty = Value::Empty.to_raw()?;
+        assert!(matches!(Value::from_raw(&empty)?, Value::Empty));
+        Ok(())
     }
 }

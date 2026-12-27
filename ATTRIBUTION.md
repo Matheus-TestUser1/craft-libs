@@ -344,3 +344,21 @@ The OP-Atom rename regression in `crates/aaf/src/aaf/tests.rs` generates its AAF
 `crates/vba-bridge` is moved from https://github.com/Matheus-TestUser1/gridcraft/tree/b899b21c158dba6420b4c164132f9d2d5f307ba2/crates/vba-bridge ; MIT OR Apache-2.0.
 `crates/win32/src/vba.rs`: original community wrappers, MIT OR Apache-2.0, implementing the public Win32/Automation contracts linked in the module. WinSafe 0.0.29 remains an unmodified MIT dependency, Rodrigo Cesar de Freitas Dias, https://crates.io/crates/winsafe/0.0.29 . Original notice: crates/vba/vendor/winsafe-LICENSE.md.
 `crates/vba/examples/date_random_v37.bas`: original synthetic regression macro moved from GridCraft b899b21c, examples/vba/date_random_v37/LanguageDemo.bas; MIT OR Apache-2.0.
+
+## Bridge parser fixture
+
+| Path | Author | Source | Licence | How obtained |
+| --- | --- | --- | --- | --- |
+| `crates/vba-bridge/fixtures/ContainerDemo.frm` | Original GridCraft community synthetic form | GridCraft b899b21c, `examples/vba/ContainerDemo.frm` | MIT OR Apache-2.0 | Moved unchanged with its parser tests; no external workbook or Office output; SHA-256 `325832903cdd56426bf8181a00372561395999b89e4dd1c0c44e3e7931e2139f` |
+
+## Shared runtime dependencies
+
+The runtime uses unmodified crates.io WinSafe 0.0.29 (MIT), Rodrigo Cesar de Freitas Dias, https://crates.io/crates/winsafe/0.0.29 . Its original notice is retained in `crates/vba/vendor/winsafe-LICENSE.md`. Additional wrappers live in `crates/win32/src/vba.rs`; the former community SDK fork is not an active dependency.
+
+
+| Dependency | Original source | Declared licence | Treatment |
+| --- | --- | --- | --- |
+| cfb 0.15.0 | https://github.com/mdsteele/rust-cfb | MIT | Unmodified dependency; notices in `crates/vba/licenses/cfb-0.15.0/` |
+| encoding_rs 0.8.42 | https://github.com/hsivonen/encoding_rs | (Apache-2.0 OR MIT) AND BSD-3-Clause | Unmodified dependency; notices in `crates/vba/licenses/encoding_rs-0.8.42/` |
+| rust_decimal 1.39.0 | https://github.com/paupino/rust-decimal | MIT | Unmodified dependency; notices in `crates/vba/licenses/rust_decimal-1.39.0/` |
+| chrono 0.4.45 | https://github.com/chronotope/chrono | MIT OR Apache-2.0 | Unmodified dependency; notices in `crates/vba/licenses/chrono-0.4.45/` |
