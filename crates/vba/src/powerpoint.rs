@@ -653,6 +653,24 @@ impl PowerPoint {
         obj(PpObj::Slide(id))
     }
 
+    fn selected_shape(&mut self, host: &mut dyn Host, shapes: &[ShapeRef], args: Args, named: &[(String, Value)]) -> R<Value> {
+        let key = need(args, named, 0, "index")?;
+        let r = match key {
+            Value::Str(name) => {
+                let mut found = None;
+                for r in shapes.iter() {
+                    if self.shape_prop(host, r, Part::Shape, "name")?.as_str().is_some_and(|n| n.eq_ignore_ascii_case(name)) {
+                        found = Some(r.clone());
+                        break;
+                    }
+                }
+                found.ok_or_else(|| VbaError::with(9, format!("ShapeRange.Item: no shape named '{name}' is selected")))?
+            }
+            v => shapes.get(position(v, shapes.len())?).cloned().ok_or(VbaError::new(9))?,
+        };
+        obj(PpObj::Shape(r))
+    }
+
     /// `object.name` or `object.name(args)`: a property's value or a method's result.
     pub fn member(&mut self, host: &mut dyn Host, o: &PpObj, name: &str, args: Args, named: &[(String, Value)]) -> R<Value> {
         let n = name.to_ascii_lowercase();
@@ -968,23 +986,7 @@ impl PowerPoint {
 
             // Ranges: a collection, and the one thing in them when there's one.
             (PpObj::ShapeRange(shapes), "count") => Ok(Value::Long(shapes.len() as i32)),
-            (PpObj::ShapeRange(shapes), "item") => {
-                let key = need(args, named, 0, "index")?;
-                let r = match key {
-                    Value::Str(name) => {
-                        let mut found = None;
-                        for r in shapes.iter() {
-                            if self.shape_prop(host, r, Part::Shape, "name")?.as_str().is_some_and(|n| n.eq_ignore_ascii_case(name)) {
-                                found = Some(r.clone());
-                                break;
-                            }
-                        }
-                        found.ok_or_else(|| VbaError::with(9, format!("ShapeRange.Item: no shape named '{name}' is selected")))?
-                    }
-                    v => shapes.get(position(v, shapes.len())?).cloned().ok_or(VbaError::new(9))?,
-                };
-                obj(PpObj::Shape(r))
-            }
+            (PpObj::ShapeRange(shapes), "item") => self.selected_shape(host, shapes, args, named),
             (PpObj::ShapeRange(shapes), "delete") => {
                 for r in shapes.iter() {
                     self.now(host, shape_path(r), "delete", json!([]))?;

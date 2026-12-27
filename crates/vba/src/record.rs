@@ -584,6 +584,85 @@ fn pp_insert_shape(command: &str, p: &Json, out: &mut Vec<String>) {
     pp_new_text(p, out);
 }
 
+fn pp_fill(command: &str, p: &Json, out: &mut Vec<String>) {
+    let s = |k: &str| p.get(k).and_then(Json::as_str);
+    let Some(targets) = pp_targets(p) else { return not_recorded(command, out) };
+    for t in targets {
+        if p.get("none").and_then(Json::as_bool) == Some(true) {
+            out.push(format!("{t}.Fill.Visible = msoFalse"));
+        } else if let Some(c) = pp_rgb(s("color")) {
+            out.push(format!("{t}.Fill.ForeColor.RGB = {c}"));
+        }
+        if let Some(v) = pp_in(p.get("transparency"), 0.0, 1.0) {
+            out.push(format!("{t}.Fill.Transparency = {v}"));
+        }
+    }
+}
+
+fn pp_line_style(command: &str, p: &Json, out: &mut Vec<String>) {
+    let s = |k: &str| p.get(k).and_then(Json::as_str);
+    let Some(targets) = pp_targets(p) else { return not_recorded(command, out) };
+    for t in targets {
+        if p.get("none").and_then(Json::as_bool) == Some(true) {
+            out.push(format!("{t}.Line.Visible = msoFalse"));
+        } else if let Some(c) = pp_rgb(s("color")) {
+            out.push(format!("{t}.Line.ForeColor.RGB = {c}"));
+        }
+        if let Some(v) = pp_in(p.get("width"), 0.0, 1584.0) {
+            out.push(format!("{t}.Line.Weight = {v}"));
+        }
+    }
+}
+
+fn pp_move_shape(command: &str, p: &Json, out: &mut Vec<String>) {
+    let Some(targets) = pp_targets(p) else { return not_recorded(command, out) };
+    for t in targets {
+        for (key, line) in [("dx", "IncrementLeft "), ("dy", "IncrementTop "), ("x", "Left = "), ("y", "Top = ")] {
+            if let Some(v) = pp_num(p.get(key)) {
+                out.push(format!("{t}.{line}{v}"));
+            }
+        }
+    }
+}
+
+fn pp_resize_shape(command: &str, p: &Json, out: &mut Vec<String>) {
+    let Some(targets) = pp_targets(p) else { return not_recorded(command, out) };
+    let lock = p.get("lockAspect").and_then(Json::as_bool) == Some(true);
+    let (w, h) = (pp_in(p.get("w"), 0.0, 1e9), pp_in(p.get("h"), 0.0, 1e9));
+    for t in targets {
+        match (w.as_deref(), h.as_deref(), lock) {
+            (Some(w), _, true) => {
+                out.push(format!("{t}.Height = {t}.Height * {w} / {t}.Width"));
+                out.push(format!("{t}.Width = {w}"));
+            }
+            (None, Some(h), true) => {
+                out.push(format!("{t}.Width = {t}.Width * {h} / {t}.Height"));
+                out.push(format!("{t}.Height = {h}"));
+            }
+            _ => {
+                if let Some(w) = &w {
+                    out.push(format!("{t}.Width = {w}"));
+                }
+                if let Some(h) = &h {
+                    out.push(format!("{t}.Height = {h}"));
+                }
+            }
+        }
+    }
+}
+
+fn pp_shape_bounds(command: &str, p: &Json, out: &mut Vec<String>) {
+    let Some(targets) = pp_targets(p) else { return not_recorded(command, out) };
+    let vals = [("Left", pp_num(p.get("x"))), ("Top", pp_num(p.get("y"))), ("Width", pp_in(p.get("w"), 0.0, 1e9)), ("Height", pp_in(p.get("h"), 0.0, 1e9))];
+    for t in targets {
+        for (prop, v) in &vals {
+            if let Some(v) = v {
+                out.push(format!("{t}.{prop} = {v}"));
+            }
+        }
+    }
+}
+
 fn pp_line(command: &str, p: &Json, out: &mut Vec<String>) {
     let s = |k: &str| p.get(k).and_then(Json::as_str);
     let before = out.len();
@@ -674,79 +753,11 @@ fn pp_line(command: &str, p: &Json, out: &mut Vec<String>) {
                 out.push(format!("ActiveWindow.Selection.TextRange.Font.Color.RGB = {c}"));
             }
         }
-        "shape.fill" => {
-            let Some(targets) = pp_targets(p) else { return not_recorded(command, out) };
-            for t in targets {
-                if p.get("none").and_then(Json::as_bool) == Some(true) {
-                    out.push(format!("{t}.Fill.Visible = msoFalse"));
-                } else if let Some(c) = pp_rgb(s("color")) {
-                    out.push(format!("{t}.Fill.ForeColor.RGB = {c}"));
-                }
-                if let Some(v) = pp_in(p.get("transparency"), 0.0, 1.0) {
-                    out.push(format!("{t}.Fill.Transparency = {v}"));
-                }
-            }
-        }
-        "shape.line" => {
-            let Some(targets) = pp_targets(p) else { return not_recorded(command, out) };
-            for t in targets {
-                if p.get("none").and_then(Json::as_bool) == Some(true) {
-                    out.push(format!("{t}.Line.Visible = msoFalse"));
-                } else if let Some(c) = pp_rgb(s("color")) {
-                    out.push(format!("{t}.Line.ForeColor.RGB = {c}"));
-                }
-                if let Some(v) = pp_in(p.get("width"), 0.0, 1584.0) {
-                    out.push(format!("{t}.Line.Weight = {v}"));
-                }
-            }
-        }
-        "shape.move" | "arrange.nudge" => {
-            let Some(targets) = pp_targets(p) else { return not_recorded(command, out) };
-            for t in targets {
-                for (key, line) in [("dx", "IncrementLeft "), ("dy", "IncrementTop "), ("x", "Left = "), ("y", "Top = ")] {
-                    if let Some(v) = pp_num(p.get(key)) {
-                        out.push(format!("{t}.{line}{v}"));
-                    }
-                }
-            }
-        }
-        "shape.resize" => {
-            let Some(targets) = pp_targets(p) else { return not_recorded(command, out) };
-            let lock = p.get("lockAspect").and_then(Json::as_bool) == Some(true);
-            let (w, h) = (pp_in(p.get("w"), 0.0, 1e9), pp_in(p.get("h"), 0.0, 1e9));
-            for t in targets {
-                match (w.as_deref(), h.as_deref(), lock) {
-                    (Some(w), _, true) => {
-                        out.push(format!("{t}.Height = {t}.Height * {w} / {t}.Width"));
-                        out.push(format!("{t}.Width = {w}"));
-                    }
-                    (None, Some(h), true) => {
-                        out.push(format!("{t}.Width = {t}.Width * {h} / {t}.Height"));
-                        out.push(format!("{t}.Height = {h}"));
-                    }
-                    _ => {
-                        if let Some(w) = &w {
-                            out.push(format!("{t}.Width = {w}"));
-                        }
-                        if let Some(h) = &h {
-                            out.push(format!("{t}.Height = {h}"));
-                        }
-                    }
-                }
-            }
-        }
-        "shape.setBounds" => {
-            let Some(targets) = pp_targets(p) else { return not_recorded(command, out) };
-            let vals =
-                [("Left", pp_num(p.get("x"))), ("Top", pp_num(p.get("y"))), ("Width", pp_in(p.get("w"), 0.0, 1e9)), ("Height", pp_in(p.get("h"), 0.0, 1e9))];
-            for t in targets {
-                for (prop, v) in &vals {
-                    if let Some(v) = v {
-                        out.push(format!("{t}.{prop} = {v}"));
-                    }
-                }
-            }
-        }
+        "shape.fill" => pp_fill(command, p, out),
+        "shape.line" => pp_line_style(command, p, out),
+        "shape.move" | "arrange.nudge" => pp_move_shape(command, p, out),
+        "shape.resize" => pp_resize_shape(command, p, out),
+        "shape.setBounds" => pp_shape_bounds(command, p, out),
         "shape.rename" => {
             if let Some(n) = s("name").filter(|n| !n.chars().any(char::is_control)) {
                 let t = match p.get("id").and_then(Json::as_u64) {

@@ -80,6 +80,66 @@ fn date_or_hash(chars: &[char], i: usize) -> (Tok, usize) {
     }
 }
 
+fn numeric_literal(chars: &[char], i: usize, line: u32) -> Result<(Token, usize), (u32, String)> {
+    let at = |i: usize| chars.get(i).copied();
+    let mut j = i;
+    let mut text = String::new();
+    let mut integer = true;
+    while let Some(d) = at(j).filter(|d| d.is_ascii_digit()) {
+        text.push(d);
+        j += 1;
+    }
+    if at(j) == Some('.') && at(j + 1).is_some_and(|d| d.is_ascii_digit()) || (at(j) == Some('.') && !text.is_empty()) {
+        integer = false;
+        text.push('.');
+        j += 1;
+        while let Some(d) = at(j).filter(|d| d.is_ascii_digit()) {
+            text.push(d);
+            j += 1;
+        }
+    }
+    if at(j).is_some_and(|e| e == 'e' || e == 'E') && at(j + 1).is_some_and(|d| d.is_ascii_digit() || d == '+' || d == '-') {
+        integer = false;
+        text.push('e');
+        j += 1;
+        if let Some(sign) = at(j).filter(|s| *s == '+' || *s == '-') {
+            text.push(sign);
+            j += 1;
+        }
+        while let Some(d) = at(j).filter(|d| d.is_ascii_digit()) {
+            text.push(d);
+            j += 1;
+        }
+    }
+    if at(j) == Some('@') {
+        let units = super::currency::Currency::decimal_units(&text).map_err(|e| (line, e.description))?;
+        return Ok((Token { tok: Tok::Currency(units), line, suffix: None }, j + 1));
+    }
+    let suffix = wide_suffix(chars, j);
+    if suffix {
+        if !integer || usize::BITS != 64 {
+            return Err((line, "Expected: a 64-bit integral literal".into()));
+        }
+        let n = text.parse::<i128>().ok().filter(|n| *n <= 1i128 << 63).ok_or((line, "LongLong literal overflow".into()))?;
+        return Ok((Token { tok: Tok::Wide(n), line, suffix: None }, j + 1));
+    }
+    if at(j) == Some('!') {
+        let n = super::single::parse(&text).map_err(|e| (line, e.description))?;
+        return Ok((Token { tok: Tok::Single(n), line, suffix: None }, j + 1));
+    }
+    let suffix = at(j).filter(|c| matches!(c, '%' | '&'));
+    match at(j) {
+        Some('#') => {
+            integer = false;
+            j += 1;
+        }
+        Some('%' | '&') => j += 1,
+        _ => {}
+    }
+    let v: f64 = text.parse().map_err(|_| (line, "Expected: a number".to_string()))?;
+    Ok((Token { tok: Tok::Num(v, integer), line, suffix }, j))
+}
+
 pub fn lex(src: &str) -> Result<Vec<Token>, (u32, String)> {
     if src.len() > MAX_SOURCE {
         return Err((1, "the module is too long".into()));
@@ -182,69 +242,9 @@ pub fn lex(src: &str) -> Result<Vec<Token>, (u32, String)> {
                 i = j;
             }
             c if c.is_ascii_digit() || (c == '.' && at(i + 1).is_some_and(|d| d.is_ascii_digit())) => {
-                let mut j = i;
-                let mut text = String::new();
-                let mut integer = true;
-                while let Some(d) = at(j).filter(|d| d.is_ascii_digit()) {
-                    text.push(d);
-                    j += 1;
-                }
-                if at(j) == Some('.') && at(j + 1).is_some_and(|d| d.is_ascii_digit()) || (at(j) == Some('.') && !text.is_empty()) {
-                    integer = false;
-                    text.push('.');
-                    j += 1;
-                    while let Some(d) = at(j).filter(|d| d.is_ascii_digit()) {
-                        text.push(d);
-                        j += 1;
-                    }
-                }
-                if at(j).is_some_and(|e| e == 'e' || e == 'E') && at(j + 1).is_some_and(|d| d.is_ascii_digit() || d == '+' || d == '-') {
-                    integer = false;
-                    text.push('e');
-                    j += 1;
-                    if let Some(sign) = at(j).filter(|s| *s == '+' || *s == '-') {
-                        text.push(sign);
-                        j += 1;
-                    }
-                    while let Some(d) = at(j).filter(|d| d.is_ascii_digit()) {
-                        text.push(d);
-                        j += 1;
-                    }
-                }
-                if at(j) == Some('@') {
-                    let units = super::currency::Currency::decimal_units(&text).map_err(|e| (line, e.description))?;
-                    push(&mut out, Tok::Currency(units), line);
-                    i = j + 1;
-                    continue;
-                }
-                let suffix = wide_suffix(&chars, j);
-                if suffix {
-                    if !integer || usize::BITS != 64 {
-                        return Err((line, "Expected: a 64-bit integral literal".into()));
-                    }
-                    let n = text.parse::<i128>().ok().filter(|n| *n <= 1i128 << 63).ok_or((line, "LongLong literal overflow".into()))?;
-                    push(&mut out, Tok::Wide(n), line);
-                    i = j + 1;
-                    continue;
-                }
-                if at(j) == Some('!') {
-                    let n = super::single::parse(&text).map_err(|e| (line, e.description))?;
-                    push(&mut out, Tok::Single(n), line);
-                    i = j + 1;
-                    continue;
-                }
-                let suffix = at(j).filter(|c| matches!(c, '%' | '&'));
-                match at(j) {
-                    Some('#') => {
-                        integer = false;
-                        j += 1;
-                    }
-                    Some('%' | '&') => j += 1,
-                    _ => {}
-                }
-                let v: f64 = text.parse().map_err(|_| (line, "Expected: a number".to_string()))?;
-                out.push(Token { tok: Tok::Num(v, integer), line, suffix });
-                i = j;
+                let (token, next) = numeric_literal(&chars, i, line)?;
+                out.push(token);
+                i = next;
             }
             c if c.is_alphabetic() || c == '[' => {
                 let mut name = String::new();

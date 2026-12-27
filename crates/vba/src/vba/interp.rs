@@ -2202,6 +2202,50 @@ impl<'a> Interp<'a> {
         }
     }
 
+    fn exec_for(&mut self, var: &Expr, from: &Expr, to: &Expr, step: &Option<Expr>, body: &[Line]) -> X<Flow> {
+        let counter_type = self.expression_context(var, 0, self.frames.len().saturating_sub(1))?;
+        let step_type = step
+            .as_ref()
+            .map(|e| self.expression_context(e, 0, self.frames.len().saturating_sub(1)))
+            .transpose()?
+            .unwrap_or(super::ops_context::Declared::Numeric);
+        let start = self.eval_value(from)?;
+        let mut end = self.eval_value(to)?;
+        let mut step = match step {
+            Some(s) => self.eval_value(s)?,
+            None => Value::Int(1),
+        };
+        if self.reference_shape(var, 0)?.is_some_and(|(ty, array, _)| ty == Ty::Single && !array) {
+            end = Value::Single(self.x(end.to_single())?);
+            step = Value::Single(self.x(step.to_single())?);
+        }
+        let (endf, stepf) = (self.x(end.to_f64())?, self.x(step.to_f64())?);
+        self.assign_value(var, start, false)?;
+        loop {
+            let cur = self.eval_value(var)?;
+            let past = if matches!(cur, Value::Currency(_) | Value::Decimal(_) | Value::LongLong(_)) {
+                let order = self.x(ops::compare(&cur, &end, false))?;
+                if stepf >= 0.0 { order.is_gt() } else { order.is_lt() }
+            } else {
+                let c = self.x(cur.to_f64())?;
+                (stepf >= 0.0 && c > endf) || (stepf < 0.0 && c < endf)
+            };
+            if past {
+                break;
+            }
+            match self.block(body)? {
+                Flow::Next => {}
+                Flow::Exit(ExitKind::For) => break,
+                other => return Ok(other),
+            }
+            self.tick()?;
+            let cur = self.eval_value(var)?;
+            let next = self.x(super::ops_context::binary(BinOp::Add, &cur, &step, counter_type, step_type, false))?;
+            self.assign_value(var, next, false)?;
+        }
+        Ok(Flow::Next)
+    }
+
     fn exec(&mut self, line: &Line) -> X<Flow> {
         match &line.stmt {
             Stmt::FileOpen { path, number, mode, access, lock, length } => {
@@ -2329,49 +2373,7 @@ impl<'a> Interp<'a> {
                 }
             }
             Stmt::Select { expr, cases, otherwise } => self.exec_select(expr, cases, otherwise),
-            Stmt::For { var, from, to, step, body } => {
-                let counter_type = self.expression_context(var, 0, self.frames.len().saturating_sub(1))?;
-                let step_type = step
-                    .as_ref()
-                    .map(|e| self.expression_context(e, 0, self.frames.len().saturating_sub(1)))
-                    .transpose()?
-                    .unwrap_or(super::ops_context::Declared::Numeric);
-                let start = self.eval_value(from)?;
-                let mut end = self.eval_value(to)?;
-                let mut step = match step {
-                    Some(s) => self.eval_value(s)?,
-                    None => Value::Int(1),
-                };
-                if self.reference_shape(var, 0)?.is_some_and(|(ty, array, _)| ty == Ty::Single && !array) {
-                    end = Value::Single(self.x(end.to_single())?);
-                    step = Value::Single(self.x(step.to_single())?);
-                }
-                let (endf, stepf) = (self.x(end.to_f64())?, self.x(step.to_f64())?);
-                self.assign_value(var, start, false)?;
-                loop {
-                    let cur = self.eval_value(var)?;
-                    let past = if matches!(cur, Value::Currency(_) | Value::Decimal(_) | Value::LongLong(_)) {
-                        let order = self.x(ops::compare(&cur, &end, false))?;
-                        if stepf >= 0.0 { order.is_gt() } else { order.is_lt() }
-                    } else {
-                        let c = self.x(cur.to_f64())?;
-                        (stepf >= 0.0 && c > endf) || (stepf < 0.0 && c < endf)
-                    };
-                    if past {
-                        break;
-                    }
-                    match self.block(body)? {
-                        Flow::Next => {}
-                        Flow::Exit(ExitKind::For) => break,
-                        other => return Ok(other),
-                    }
-                    self.tick()?;
-                    let cur = self.eval_value(var)?;
-                    let next = self.x(super::ops_context::binary(BinOp::Add, &cur, &step, counter_type, step_type, false))?;
-                    self.assign_value(var, next, false)?;
-                }
-                Ok(Flow::Next)
-            }
+            Stmt::For { var, from, to, step, body } => self.exec_for(var, from, to, step, body),
             Stmt::ForEach { var, collection, body } => {
                 let c = self.eval(collection)?;
                 let _lease = match &c {

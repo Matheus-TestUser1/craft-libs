@@ -422,6 +422,39 @@ fn numeric_prefix(args: &[Value]) -> R<Value> {
     ))
 }
 
+fn value_length(name: &str, value: &Value) -> R<Value> {
+    Ok(match value {
+        Value::Null => Value::Null,
+        Value::Str(text) => Value::Long((text.byte_len() / if name.eq_ignore_ascii_case("lenb") { 1 } else { 2 }) as i32),
+        Value::Single(_) => Value::Long(4),
+        Value::Byte(_) => Value::Long(1),
+        Value::Currency(_) | Value::LongLong(_) => Value::Long(8),
+        Value::Decimal(d) => Value::Long((d.normalize().to_string().len() * if name.eq_ignore_ascii_case("lenb") { 2 } else { 1 }) as i32),
+        v => Value::Long((v.to_str()?.encode_utf16().count() * if name.eq_ignore_ascii_case("lenb") { 2 } else { 1 }) as i32),
+    })
+}
+
+fn round_value(args: &[Value]) -> R<Value> {
+    let d = arg(args, 1).map(Value::to_i64).transpose()?.unwrap_or(0);
+    if !(0..=28).contains(&d) {
+        return Err(VbaError::new(5));
+    }
+    Ok(if let Value::Currency(c) = need(args, 0)? {
+        Value::Currency(c.round(d as u32)?)
+    } else if let Value::Decimal(n) = need(args, 0)? {
+        Value::Decimal(super::decimal::round(*n, d as u32))
+    } else if let Value::Single(n) = need(args, 0)? {
+        let factor = 10f64.powi(d as i32);
+        Value::Single(if n.fract() == 0.0 { *n } else { super::single::from_f64(round_half_even(f64::from(*n) * factor) / factor)? })
+    } else if let Value::LongLong(n) = need(args, 0)? {
+        Value::LongLong(*n)
+    } else {
+        let x = n(args, 0)?;
+        let f = 10f64.powi(d as i32);
+        Value::Double(round_half_even(x * f) / f)
+    })
+}
+
 /// A pure built-in function, or `None` when there is none by that name. `base` is the module's
 /// `Option Base`, `text` its `Option Compare Text`.
 pub fn call(name: &str, args: &[Value], base: i64, text: bool, rnd: &mut u64) -> Option<R<Value>> {
@@ -457,15 +490,7 @@ pub fn call(name: &str, args: &[Value], base: i64, text: bool, rnd: &mut u64) ->
     }
     let r = (|| -> R<Option<Value>> {
         Ok(Some(match name.to_ascii_lowercase().as_str() {
-            "len" | "lenb" => match need(args, 0)? {
-                Value::Null => Value::Null,
-                Value::Str(text) => Value::Long((text.byte_len() / if name.eq_ignore_ascii_case("lenb") { 1 } else { 2 }) as i32),
-                Value::Single(_) => Value::Long(4),
-                Value::Byte(_) => Value::Long(1),
-                Value::Currency(_) | Value::LongLong(_) => Value::Long(8),
-                Value::Decimal(d) => Value::Long((d.normalize().to_string().len() * if name.eq_ignore_ascii_case("lenb") { 2 } else { 1 }) as i32),
-                v => Value::Long((v.to_str()?.encode_utf16().count() * if name.eq_ignore_ascii_case("lenb") { 2 } else { 1 }) as i32),
-            },
+            "len" | "lenb" => value_length(name, need(args, 0)?)?,
             "trim" | "trim$" => Value::str(s(args, 0)?.trim_matches(' ')),
             "ltrim" | "ltrim$" => Value::str(s(args, 0)?.trim_start_matches(' ')),
             "rtrim" | "rtrim$" => Value::str(s(args, 0)?.trim_end_matches(' ')),
@@ -594,26 +619,7 @@ pub fn call(name: &str, args: &[Value], base: i64, text: bool, rnd: &mut u64) ->
                 v @ (Value::Byte(_) | Value::Int(_) | Value::Long(_) | Value::LongLong(_)) => v.clone(),
                 v => Value::Double(v.to_f64()?.trunc()),
             },
-            "round" => {
-                let d = arg(args, 1).map(Value::to_i64).transpose()?.unwrap_or(0);
-                if !(0..=28).contains(&d) {
-                    return Err(VbaError::new(5));
-                }
-                if let Value::Currency(c) = need(args, 0)? {
-                    Value::Currency(c.round(d as u32)?)
-                } else if let Value::Decimal(n) = need(args, 0)? {
-                    Value::Decimal(super::decimal::round(*n, d as u32))
-                } else if let Value::Single(n) = need(args, 0)? {
-                    let factor = 10f64.powi(d as i32);
-                    Value::Single(if n.fract() == 0.0 { *n } else { super::single::from_f64(round_half_even(f64::from(*n) * factor) / factor)? })
-                } else if let Value::LongLong(n) = need(args, 0)? {
-                    Value::LongLong(*n)
-                } else {
-                    let x = n(args, 0)?;
-                    let f = 10f64.powi(d as i32);
-                    Value::Double(round_half_even(x * f) / f)
-                }
-            }
+            "round" => round_value(args)?,
             "sqr" => {
                 let x = n(args, 0)?;
                 if x < 0.0 {

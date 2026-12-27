@@ -754,6 +754,39 @@ impl Parser {
         Ok(Stmt::FileOpen { path, number, mode, access, lock, length })
     }
 
+    fn file_lock_statement(&mut self, unlock: bool) -> PResult<Stmt> {
+        self.pos += 1;
+        self.eat(&Tok::Hash);
+        let number = self.expr()?;
+        let range = if self.eat(&Tok::Comma) {
+            if self.eat_kw("to") {
+                Some((Expr::Num(1.0, true), Some(self.expr()?)))
+            } else {
+                let start = self.expr()?;
+                let end = if self.eat_kw("to") { Some(self.expr()?) } else { None };
+                Some((start, end))
+            }
+        } else {
+            None
+        };
+        Ok(Stmt::FileLock { unlock, number, range })
+    }
+
+    fn file_input_statement(&mut self) -> PResult<Stmt> {
+        self.pos += 1;
+        self.expect(&Tok::Hash, "#")?;
+        let number = self.expr()?;
+        self.expect(&Tok::Comma, ",")?;
+        let mut targets = vec![self.postfix()?];
+        while self.eat(&Tok::Comma) {
+            targets.push(self.postfix()?);
+            if targets.len() > 4096 {
+                return self.err("Input variable list exceeds 4096 items");
+            }
+        }
+        Ok(Stmt::FileInput { number, targets })
+    }
+
     fn statement(&mut self) -> PResult<Option<Stmt>> {
         let Some(Tok::Ident(word)) = self.peek().cloned() else {
             if self.peek() == Some(&Tok::Dot) {
@@ -764,23 +797,7 @@ impl Parser {
         let w = word.to_ascii_lowercase();
         Ok(Some(match w.as_str() {
             "open" => self.file_open_statement()?,
-            "lock" | "unlock" => {
-                self.pos += 1;
-                self.eat(&Tok::Hash);
-                let number = self.expr()?;
-                let range = if self.eat(&Tok::Comma) {
-                    if self.eat_kw("to") {
-                        Some((Expr::Num(1.0, true), Some(self.expr()?)))
-                    } else {
-                        let start = self.expr()?;
-                        let end = if self.eat_kw("to") { Some(self.expr()?) } else { None };
-                        Some((start, end))
-                    }
-                } else {
-                    None
-                };
-                Stmt::FileLock { unlock: w == "unlock", number, range }
-            }
+            "lock" | "unlock" => self.file_lock_statement(w == "unlock")?,
             "print" => {
                 self.pos += 1;
                 self.expect(&Tok::Hash, "#")?;
@@ -795,20 +812,7 @@ impl Parser {
                 self.expect(&Tok::Comma, ",")?;
                 Stmt::FileWrite { number, items: self.output_list()? }
             }
-            "input" if self.peek_at(1) == Some(&Tok::Hash) => {
-                self.pos += 1;
-                self.expect(&Tok::Hash, "#")?;
-                let number = self.expr()?;
-                self.expect(&Tok::Comma, ",")?;
-                let mut targets = vec![self.postfix()?];
-                while self.eat(&Tok::Comma) {
-                    targets.push(self.postfix()?);
-                    if targets.len() > 4096 {
-                        return self.err("Input variable list exceeds 4096 items");
-                    }
-                }
-                Stmt::FileInput { number, targets }
-            }
+            "input" if self.peek_at(1) == Some(&Tok::Hash) => self.file_input_statement()?,
             "width" if self.peek_at(1) == Some(&Tok::Hash) => {
                 self.pos += 1;
                 self.expect(&Tok::Hash, "#")?;

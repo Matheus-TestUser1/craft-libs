@@ -213,6 +213,35 @@ fn logical(op: BinOp, a: &Value, b: &Value, null: bool) -> R<Value> {
     Ok(if rank(a).max(rank(b)) == 1 { int_value(f64::from(v)) } else { Value::Long(v) })
 }
 
+fn comparison_result(op: BinOp, a: &Value, b: &Value, compare_text: bool, null: bool) -> R<Value> {
+    use BinOp::*;
+    if null {
+        return Ok(Value::Null);
+    }
+    let o = compare(a, b, compare_text)?;
+    Ok(Value::Bool(match op {
+        Eq => o == Ordering::Equal,
+        Ne => o != Ordering::Equal,
+        Lt => o == Ordering::Less,
+        Gt => o == Ordering::Greater,
+        Le => o != Ordering::Greater,
+        _ => o != Ordering::Less,
+    }))
+}
+
+fn decimal_effective(op: BinOp, a: &Value, b: &Value) -> bool {
+    (matches!(a, Value::Decimal(_)) || matches!(b, Value::Decimal(_)))
+        && (op != BinOp::Div
+            || !matches!(a, Value::Double(_) | Value::Str(_) | Value::Currency(_) | Value::Date(_))
+                && !matches!(b, Value::Double(_) | Value::Str(_) | Value::Currency(_) | Value::Date(_)))
+}
+
+fn wide_arithmetic_operands(a: &Value, b: &Value) -> bool {
+    (matches!(a, Value::LongLong(_)) || matches!(b, Value::LongLong(_)))
+        && !matches!(a, Value::Single(_) | Value::Double(_) | Value::Date(_) | Value::Currency(_) | Value::Str(_))
+        && !matches!(b, Value::Single(_) | Value::Double(_) | Value::Date(_) | Value::Currency(_) | Value::Str(_))
+}
+
 pub fn binary(op: BinOp, a: &Value, b: &Value, compare_text: bool) -> R<Value> {
     use BinOp::*;
     if matches!(a, Value::Error(_)) || matches!(b, Value::Error(_)) {
@@ -231,20 +260,9 @@ pub fn binary(op: BinOp, a: &Value, b: &Value, compare_text: bool) -> R<Value> {
         Add if matches!(a, Value::Str(_)) && matches!(b, Value::Str(_) | Value::Empty) || matches!(a, Value::Empty) && matches!(b, Value::Str(_)) => {
             super::code_units::concat(a, b)
         }
-        Add | Sub | Mul | Div
-            if (matches!(a, Value::Decimal(_)) || matches!(b, Value::Decimal(_)))
-                && (op != Div
-                    || !matches!(a, Value::Double(_) | Value::Str(_) | Value::Currency(_) | Value::Date(_))
-                        && !matches!(b, Value::Double(_) | Value::Str(_) | Value::Currency(_) | Value::Date(_))) =>
-        {
-            decimal_arithmetic(op, a, b)
-        }
+        Add | Sub | Mul | Div if decimal_effective(op, a, b) => decimal_arithmetic(op, a, b),
         Add | Sub | Mul | Div if single_effective(a, b) => single_arithmetic(op, a, b),
-        Add | Sub | Mul
-            if (matches!(a, Value::LongLong(_)) || matches!(b, Value::LongLong(_)))
-                && !matches!(a, Value::Single(_) | Value::Double(_) | Value::Date(_) | Value::Currency(_) | Value::Str(_))
-                && !matches!(b, Value::Single(_) | Value::Double(_) | Value::Date(_) | Value::Currency(_) | Value::Str(_)) =>
-        {
+        Add | Sub | Mul if wide_arithmetic_operands(a, b) => {
             let (x, y) = (a.to_wide()?, b.to_wide()?);
             match op {
                 Add => x.checked_add(y),
@@ -278,20 +296,7 @@ pub fn binary(op: BinOp, a: &Value, b: &Value, compare_text: bool) -> R<Value> {
             }
             typed(x.powf(y), 3)
         }
-        Eq | Ne | Lt | Gt | Le | Ge => {
-            if null {
-                return Ok(Value::Null);
-            }
-            let o = compare(a, b, compare_text)?;
-            Ok(Value::Bool(match op {
-                Eq => o == Ordering::Equal,
-                Ne => o != Ordering::Equal,
-                Lt => o == Ordering::Less,
-                Gt => o == Ordering::Greater,
-                Le => o != Ordering::Greater,
-                _ => o != Ordering::Less,
-            }))
-        }
+        Eq | Ne | Lt | Gt | Le | Ge => comparison_result(op, a, b, compare_text, null),
         Like => {
             if null {
                 return Ok(Value::Null);
