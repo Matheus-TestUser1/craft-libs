@@ -1025,7 +1025,14 @@ impl<'a> Interp<'a> {
     fn call_expr(&mut self, callee: &Expr, args: &[Arg]) -> X<Value> {
         match callee {
             Expr::Name(n) => {
-                if let Some(s) = self.lookup(n) {
+                // A function's local result slot has its own name. An explicit
+                // call to that name invokes the procedure, not the result slot.
+                let recursive = self
+                    .frames
+                    .last()
+                    .and_then(|f| self.prog.modules.get(f.module)?.procs.get(f.procedure))
+                    .is_some_and(|p| matches!(p.kind, ProcKind::Function | ProcKind::PropertyGet) && p.name.eq_ignore_ascii_case(n));
+                if let Some(s) = self.lookup(n).filter(|_| !recursive) {
                     let v = self.read_slot(&s)?;
                     let (vals, _) = self.eval_args(args)?;
                     return match v {
