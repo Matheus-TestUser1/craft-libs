@@ -1,3 +1,8 @@
-# Shared VBA bridge
+# Shared VBA process bridge
 
-Beta, application-independent process transport and typed checkpoint/form/debugger schemas moved from GridCraft b899b21c. Frame/time/cancellation budgets and all original tests are retained. No workbook or UI crate is a dependency. The native clock allowances remain disclosed for review; this move does not claim their policy acceptance. MIT OR Apache-2.0.
+The bridge handles bounded process requests, cancellation, deadlines and portable form data.
+It has no application, UI or workbook dependency. The native transport is excluded from WebAssembly.
+The host decides whether a request may start a process. A separate process does not provide an OS sandbox.
+
+Run `cargo test --locked -p craft-vba-bridge` at the workspace root.
+The interpreter and Windows wrappers are reviewed separately. See [the architecture proposal](https://github.com/storytold/craft-contrib/pull/158).
