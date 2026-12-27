@@ -409,31 +409,14 @@ fn format_numeric_sections(v: &Value, sections: &[&str]) -> R<String> {
     format_numeric_section(v, sec, auto_minus)
 }
 
-fn format_numeric_section(v: &Value, sec: &str, auto_minus: bool) -> R<String> {
-    let tokens = tokenize_numeric(sec);
-    let exp_pos = tokens.iter().position(|t| matches!(t, NumTok::Exp { .. }));
-    let (mantissa_toks, exp_toks) = match exp_pos {
-        Some(pos) => {
-            let head = tokens.get(..pos).unwrap_or(&[]);
-            let exp = tokens.get(pos);
-            let tail = tokens.get(pos + 1..).unwrap_or(&[]);
-            (head, exp.map(|e| (e, tail)))
-        }
-        None => (tokens.as_slice(), None),
-    };
+struct CommaLayout {
+    scale_commas: usize,
+    grouping: bool,
+    int_comma_is_literal: Vec<bool>,
+    frac_comma_is_literal: Vec<bool>,
+}
 
-    let has_digits = mantissa_toks.iter().any(|t| matches!(t, NumTok::Zero | NumTok::Hash));
-    if !has_digits {
-        return Ok(render_literal_only(sec));
-    }
-
-    let percent_count = mantissa_toks.iter().filter(|t| matches!(t, NumTok::Percent)).count();
-    let dot_pos = mantissa_toks.iter().position(|t| matches!(t, NumTok::Dot));
-    let (int_toks, frac_toks) = match dot_pos {
-        Some(pos) => (mantissa_toks.get(..pos).unwrap_or(&[]), mantissa_toks.get(pos + 1..).unwrap_or(&[])),
-        None => (mantissa_toks, &[][..]),
-    };
-
+fn comma_layout(int_toks: &[NumTok], frac_toks: &[NumTok]) -> CommaLayout {
     // Commas after the last digit placeholder in integer or fractional parts scale down by 1000 each;
     // commas between the first and last integer digit placeholder enable thousands grouping.
     let first_digit_int = int_toks.iter().position(|t| matches!(t, NumTok::Zero | NumTok::Hash));
@@ -465,6 +448,36 @@ fn format_numeric_section(v: &Value, sec: &str, auto_minus: bool) -> R<String> {
             }
         }
     }
+
+    CommaLayout { scale_commas, grouping, int_comma_is_literal, frac_comma_is_literal }
+}
+
+fn format_numeric_section(v: &Value, sec: &str, auto_minus: bool) -> R<String> {
+    let tokens = tokenize_numeric(sec);
+    let exp_pos = tokens.iter().position(|t| matches!(t, NumTok::Exp { .. }));
+    let (mantissa_toks, exp_toks) = match exp_pos {
+        Some(pos) => {
+            let head = tokens.get(..pos).unwrap_or(&[]);
+            let exp = tokens.get(pos);
+            let tail = tokens.get(pos + 1..).unwrap_or(&[]);
+            (head, exp.map(|e| (e, tail)))
+        }
+        None => (tokens.as_slice(), None),
+    };
+
+    let has_digits = mantissa_toks.iter().any(|t| matches!(t, NumTok::Zero | NumTok::Hash));
+    if !has_digits {
+        return Ok(render_literal_only(sec));
+    }
+
+    let percent_count = mantissa_toks.iter().filter(|t| matches!(t, NumTok::Percent)).count();
+    let dot_pos = mantissa_toks.iter().position(|t| matches!(t, NumTok::Dot));
+    let (int_toks, frac_toks) = match dot_pos {
+        Some(pos) => (mantissa_toks.get(..pos).unwrap_or(&[]), mantissa_toks.get(pos + 1..).unwrap_or(&[])),
+        None => (mantissa_toks, &[][..]),
+    };
+
+    let CommaLayout { scale_commas, grouping, int_comma_is_literal, frac_comma_is_literal } = comma_layout(int_toks, frac_toks);
 
     let int_placeholders = int_toks.iter().filter(|t| matches!(t, NumTok::Zero | NumTok::Hash)).count();
     let min_int = int_toks.iter().filter(|t| matches!(t, NumTok::Zero)).count();
@@ -505,17 +518,19 @@ fn format_numeric_section(v: &Value, sec: &str, auto_minus: bool) -> R<String> {
         let raw = format!("{rounded:.frac_placeholders$}");
         let (int_raw, frac_raw) = raw.split_once('.').unwrap_or((&raw, ""));
         let mantissa_str = render_mantissa(
-            int_toks,
-            frac_toks,
-            &int_comma_is_literal,
-            &frac_comma_is_literal,
-            dot_pos.is_some(),
+            MantissaPattern {
+                int_toks,
+                frac_toks,
+                comma_is_literal: &int_comma_is_literal,
+                frac_comma_is_literal: &frac_comma_is_literal,
+                has_dot: dot_pos.is_some(),
+                int_placeholders,
+                min_int,
+                grouping,
+                auto_minus,
+            },
             int_raw,
             frac_raw,
-            int_placeholders,
-            min_int,
-            grouping,
-            auto_minus,
         );
 
         let exp_min = exp_tail.iter().filter(|t| matches!(t, NumTok::Zero)).count();
@@ -578,17 +593,19 @@ fn format_numeric_section(v: &Value, sec: &str, auto_minus: bool) -> R<String> {
     let raw = format_magnitude_digits(v, frac_placeholders, percent_count, scale_commas)?;
     let (int_raw, frac_raw) = raw.split_once('.').unwrap_or((&raw, ""));
     Ok(render_mantissa(
-        int_toks,
-        frac_toks,
-        &int_comma_is_literal,
-        &frac_comma_is_literal,
-        dot_pos.is_some(),
+        MantissaPattern {
+            int_toks,
+            frac_toks,
+            comma_is_literal: &int_comma_is_literal,
+            frac_comma_is_literal: &frac_comma_is_literal,
+            has_dot: dot_pos.is_some(),
+            int_placeholders,
+            min_int,
+            grouping,
+            auto_minus,
+        },
         int_raw,
         frac_raw,
-        int_placeholders,
-        min_int,
-        grouping,
-        auto_minus,
     ))
 }
 
@@ -667,19 +684,20 @@ fn add_one_decimal(digits: &str) -> String {
     String::from_utf8(bytes).unwrap_or_else(|_| digits.to_string())
 }
 
-fn render_mantissa(
-    int_toks: &[NumTok],
-    frac_toks: &[NumTok],
-    comma_is_literal: &[bool],
-    frac_comma_is_literal: &[bool],
+struct MantissaPattern<'a> {
+    int_toks: &'a [NumTok],
+    frac_toks: &'a [NumTok],
+    comma_is_literal: &'a [bool],
+    frac_comma_is_literal: &'a [bool],
     has_dot: bool,
-    int_raw: &str,
-    frac_raw: &str,
     int_placeholders: usize,
     min_int: usize,
     grouping: bool,
     auto_minus: bool,
-) -> String {
+}
+
+fn render_mantissa(pattern: MantissaPattern<'_>, int_raw: &str, frac_raw: &str) -> String {
+    let MantissaPattern { int_toks, frac_toks, comma_is_literal, frac_comma_is_literal, has_dot, int_placeholders, min_int, grouping, auto_minus } = pattern;
     let dec_sep = regional::decimal_sep();
     let grp_sep = regional::group_sep();
 
@@ -844,16 +862,61 @@ fn format_date_sections(v: &Value, sections: &[&str], first_day: i32, first_week
     format_date_mask(dt, sections.first().copied().unwrap_or(""), first_day, first_week)
 }
 
-fn tokenize_date(mask: &str) -> Vec<DateTok> {
-    let chars: Vec<char> = mask.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-
+fn date_keyword(chars: &[char], i: usize, ch: char) -> (DateTok, usize) {
     let peek_eq = |start: usize, pat: &str| -> Option<String> {
         let slice = chars.get(start..start + pat.len())?;
         let text: String = slice.iter().collect();
         if text.eq_ignore_ascii_case(pat) { Some(text) } else { None }
     };
+
+    if let Some(m) = peek_eq(i, "am/pm") {
+        let (am, pm) = m.split_once('/').unwrap_or(("AM", "PM"));
+        return (DateTok::AmPmSlash { am: am.to_string(), pm: pm.to_string() }, 5);
+    }
+    if peek_eq(i, "ampm").is_some() {
+        return (DateTok::AmPmLocale, 4);
+    }
+    if let Some(m) = peek_eq(i, "a/p") {
+        let (am, pm) = m.split_once('/').unwrap_or(("A", "P"));
+        return (DateTok::AmPmSlash { am: am.to_string(), pm: pm.to_string() }, 3);
+    }
+    for (pattern, token) in [
+        ("dddddd", DateTok::LongDate),
+        ("ddddd", DateTok::ShortDate),
+        ("ttttt", DateTok::LongTime),
+        ("dddd", DateTok::WeekdayFull),
+        ("ddd", DateTok::WeekdayAbbr),
+        ("dd", DateTok::Day2),
+        ("d", DateTok::Day1),
+        ("mmmm", DateTok::MonthFull),
+        ("mmm", DateTok::MonthAbbr),
+        ("mm", DateTok::MonthOrMin2),
+        ("m", DateTok::MonthOrMin1),
+        ("yyyy", DateTok::Year4),
+        ("yy", DateTok::Year2),
+        ("y", DateTok::DayOfYear),
+        ("ww", DateTok::WeekOfYear),
+        ("w", DateTok::WeekdayNum),
+        ("q", DateTok::Quarter),
+        ("hh", DateTok::Hour2),
+        ("h", DateTok::Hour1),
+        ("nn", DateTok::Min2),
+        ("n", DateTok::Min1),
+        ("ss", DateTok::Sec2),
+        ("s", DateTok::Sec1),
+        ("c", DateTok::GeneralDate),
+    ] {
+        if peek_eq(i, pattern).is_some() {
+            return (token, pattern.len());
+        }
+    }
+    (DateTok::Lit(ch.to_string()), 1)
+}
+
+fn tokenize_date(mask: &str) -> Vec<DateTok> {
+    let chars: Vec<char> = mask.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
 
     while let Some(&ch) = chars.get(i) {
         match ch {
@@ -886,93 +949,9 @@ fn tokenize_date(mask: &str) -> Vec<DateTok> {
                 i += 1;
             }
             _ => {
-                if let Some(m) = peek_eq(i, "am/pm") {
-                    let (am, pm) = m.split_once('/').unwrap_or(("AM", "PM"));
-                    out.push(DateTok::AmPmSlash { am: am.to_string(), pm: pm.to_string() });
-                    i += 5;
-                } else if peek_eq(i, "ampm").is_some() {
-                    out.push(DateTok::AmPmLocale);
-                    i += 4;
-                } else if let Some(m) = peek_eq(i, "a/p") {
-                    let (am, pm) = m.split_once('/').unwrap_or(("A", "P"));
-                    out.push(DateTok::AmPmSlash { am: am.to_string(), pm: pm.to_string() });
-                    i += 3;
-                } else if peek_eq(i, "dddddd").is_some() {
-                    out.push(DateTok::LongDate);
-                    i += 6;
-                } else if peek_eq(i, "ddddd").is_some() {
-                    out.push(DateTok::ShortDate);
-                    i += 5;
-                } else if peek_eq(i, "ttttt").is_some() {
-                    out.push(DateTok::LongTime);
-                    i += 5;
-                } else if peek_eq(i, "dddd").is_some() {
-                    out.push(DateTok::WeekdayFull);
-                    i += 4;
-                } else if peek_eq(i, "ddd").is_some() {
-                    out.push(DateTok::WeekdayAbbr);
-                    i += 3;
-                } else if peek_eq(i, "dd").is_some() {
-                    out.push(DateTok::Day2);
-                    i += 2;
-                } else if peek_eq(i, "d").is_some() {
-                    out.push(DateTok::Day1);
-                    i += 1;
-                } else if peek_eq(i, "mmmm").is_some() {
-                    out.push(DateTok::MonthFull);
-                    i += 4;
-                } else if peek_eq(i, "mmm").is_some() {
-                    out.push(DateTok::MonthAbbr);
-                    i += 3;
-                } else if peek_eq(i, "mm").is_some() {
-                    out.push(DateTok::MonthOrMin2);
-                    i += 2;
-                } else if peek_eq(i, "m").is_some() {
-                    out.push(DateTok::MonthOrMin1);
-                    i += 1;
-                } else if peek_eq(i, "yyyy").is_some() {
-                    out.push(DateTok::Year4);
-                    i += 4;
-                } else if peek_eq(i, "yy").is_some() {
-                    out.push(DateTok::Year2);
-                    i += 2;
-                } else if peek_eq(i, "y").is_some() {
-                    out.push(DateTok::DayOfYear);
-                    i += 1;
-                } else if peek_eq(i, "ww").is_some() {
-                    out.push(DateTok::WeekOfYear);
-                    i += 2;
-                } else if peek_eq(i, "w").is_some() {
-                    out.push(DateTok::WeekdayNum);
-                    i += 1;
-                } else if peek_eq(i, "q").is_some() {
-                    out.push(DateTok::Quarter);
-                    i += 1;
-                } else if peek_eq(i, "hh").is_some() {
-                    out.push(DateTok::Hour2);
-                    i += 2;
-                } else if peek_eq(i, "h").is_some() {
-                    out.push(DateTok::Hour1);
-                    i += 1;
-                } else if peek_eq(i, "nn").is_some() {
-                    out.push(DateTok::Min2);
-                    i += 2;
-                } else if peek_eq(i, "n").is_some() {
-                    out.push(DateTok::Min1);
-                    i += 1;
-                } else if peek_eq(i, "ss").is_some() {
-                    out.push(DateTok::Sec2);
-                    i += 2;
-                } else if peek_eq(i, "s").is_some() {
-                    out.push(DateTok::Sec1);
-                    i += 1;
-                } else if peek_eq(i, "c").is_some() {
-                    out.push(DateTok::GeneralDate);
-                    i += 1;
-                } else {
-                    out.push(DateTok::Lit(ch.to_string()));
-                    i += 1;
-                }
+                let (token, width) = date_keyword(&chars, i, ch);
+                out.push(token);
+                i += width;
             }
         }
     }

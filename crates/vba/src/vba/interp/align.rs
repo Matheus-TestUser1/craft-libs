@@ -1,5 +1,5 @@
 //! Addressable LSet/RSet targets share the normal typed store and scoped array leases.
-use super::*;
+use super::{ArrayLease, ElementRef, Expr, Interp, Obj, R, Slot, Ty, Value, VbaError, X, compile_err, slot};
 impl Interp<'_> {
     pub(super) fn align_set(&mut self, right: bool, target: &Expr, source: &Expr) -> X<()> {
         // A bound class field keeps its owning instance alive while RHS procedures execute.

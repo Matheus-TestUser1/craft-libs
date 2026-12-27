@@ -1,6 +1,6 @@
 //! MS-OFORMS §§2.1.2.2.2, 2.1.2.3, 2.2.6 and 2.2.9, decoded independently
 //! from the public specification. Binary designers remain read-only.
-use super::*;
+use super::{BTreeSet, FormData, Json, LIMIT, MAX_CONTROLS, Props, R, Reader, Site, control, form_data, json, size, valid_name};
 
 const TAB_FIELDS: &[(usize, usize)] =
     &[(0, 4), (1, 4), (2, 4), (5, 4), (6, 1), (8, 4), (9, 4), (11, 4), (12, 4), (15, 4), (17, 4), (18, 4), (20, 4), (21, 4), (22, 4), (23, 4), (24, 2)];

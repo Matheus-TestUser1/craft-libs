@@ -1,6 +1,6 @@
 //! LSet's implementation-defined UDT image: packed little endian, UTF-16 fixed strings.
 //! It is deliberately independent of Get/Put disk encoding and the Windows native ABI.
-use super::*;
+use super::{Currency, Fail, Interp, Rc, RefCell, Slot, Ty, Value, Var, VbaError, X};
 use crate::vba::value::Record;
 const MAX: usize = 1 << 20;
 impl Interp<'_> {

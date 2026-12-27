@@ -1,5 +1,5 @@
 //! Excel document modules bind to persisted code names, not mutable tab labels.
-use super::*;
+use super::{ArgVal, BTreeMap, Failure, Interp, Model, Obj, Ty, Value, VbaError, X, compile_err, slot};
 use crate::excel::{XlObj, XlRange, parse_a1};
 use serde_json::Value as Json;
 #[derive(Clone)]

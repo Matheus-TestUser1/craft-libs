@@ -1,7 +1,8 @@
 //! Geometric worksheet shapes. Public API: learn.microsoft.com/office/vba/api/excel.shapes.
 use super::{
+    Args, Excel, Host, Json, R, Value, VbaError, XlObj, json,
     operations::{bind, put},
-    *,
+    to_value,
 };
 use crate::vba::value::Obj;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1158,6 +1158,10 @@ mod tests {
         assert_eq!(constant("wdStory"), Some(Value::Long(6)));
         assert_eq!(constant("xlUp"), None);
         assert_eq!(constant("wdFrobnicate"), None);
+    }
+
+    #[test]
+    fn text_and_format_conversions() {
         assert_eq!(text_out("a\nb"), "a\rb");
         assert_eq!(text_in("a\r\nb\rc"), "a\nb\nc");
         assert_eq!(with_mark("a\nb"), "a\rb\r");

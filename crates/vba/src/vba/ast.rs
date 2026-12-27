@@ -155,7 +155,7 @@ pub enum Stmt {
     Static(Vec<VarDecl>),
     ReDim {
         preserve: bool,
-        vars: Vec<(String, Vec<(Option<Expr>, Expr)>)>,
+        vars: Vec<ArrayRedim>,
     },
     Const(Vec<(String, Expr)>),
     /// `target = value`, or `Set target = value`.
@@ -314,3 +314,6 @@ pub struct NativeDecl {
     pub params: Vec<Param>,
     pub ret_ty: Option<String>,
 }
+
+/// A declared array name and its optional lower and required upper bounds.
+pub type ArrayRedim = (String, Vec<(Option<Expr>, Expr)>);

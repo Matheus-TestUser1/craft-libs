@@ -401,6 +401,27 @@ fn array_of(items: Vec<Value>, lo: i64) -> Value {
     Value::Array(Rc::new(RefCell::new(Array::from_vec(items, lo))))
 }
 
+fn numeric_prefix(args: &[Value]) -> R<Value> {
+    let st = s(args, 0)?;
+    let t: String = st.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut end = 0;
+    let mut seen_dot = false;
+    for (k, c) in t.char_indices() {
+        if c.is_ascii_digit() || (k == 0 && (c == '-' || c == '+')) || (c == '.' && !seen_dot) {
+            seen_dot |= c == '.';
+            end = k + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    Ok(Value::Double(
+        t.get(..end)
+            .and_then(|x| x.parse::<f64>().ok())
+            .or_else(|| if t.starts_with("&H") || t.starts_with("&h") { parse_number(&t) } else { None })
+            .unwrap_or(0.0),
+    ))
+}
+
 /// A pure built-in function, or `None` when there is none by that name. `base` is the module's
 /// `Option Base`, `text` its `Option Compare Text`.
 pub fn call(name: &str, args: &[Value], base: i64, text: bool, rnd: &mut u64) -> Option<R<Value>> {
@@ -502,26 +523,7 @@ pub fn call(name: &str, args: &[Value], base: i64, text: bool, rnd: &mut u64) ->
                 let Value::Date(d) = super::dates::convert(need(args, 0)?)? else { return Err(VbaError::new(13)) };
                 Value::Date(if name.eq_ignore_ascii_case("datevalue") { d.trunc() } else { d.fract().abs() })
             }
-            "val" => {
-                let st = s(args, 0)?;
-                let t: String = st.chars().filter(|c| !c.is_whitespace()).collect();
-                let mut end = 0;
-                let mut seen_dot = false;
-                for (k, c) in t.char_indices() {
-                    if c.is_ascii_digit() || (k == 0 && (c == '-' || c == '+')) || (c == '.' && !seen_dot) {
-                        seen_dot |= c == '.';
-                        end = k + c.len_utf8();
-                    } else {
-                        break;
-                    }
-                }
-                Value::Double(
-                    t.get(..end)
-                        .and_then(|x| x.parse::<f64>().ok())
-                        .or_else(|| if t.starts_with("&H") || t.starts_with("&h") { parse_number(&t) } else { None })
-                        .unwrap_or(0.0),
-                )
-            }
+            "val" => numeric_prefix(args)?,
             "isnumeric" => Value::Bool(match need(args, 0)? {
                 Value::Str(st) => parse_number(st).is_some(),
                 Value::Date(_) => false,

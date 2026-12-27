@@ -10,6 +10,8 @@
 //! lists are cached until slides or shapes are added or removed. Writes are queued and sent
 //! together before the next read, at most 500 at a time, and when the macro ends.
 
+type SelectedObjects = (Vec<Rc<str>>, Vec<Rc<str>>);
+
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -540,7 +542,7 @@ impl PowerPoint {
     }
 
     /// The selected slides and shapes (ids), in one request.
-    fn selection(&mut self, host: &mut dyn Host) -> R<(Vec<Rc<str>>, Vec<Rc<str>>)> {
+    fn selection(&mut self, host: &mut dyn Host) -> R<SelectedObjects> {
         let mut slides = presentation_path();
         slides.push(m("getSelectedSlides", json!([])));
         let mut shapes = presentation_path();
@@ -630,6 +632,27 @@ impl PowerPoint {
         obj(PpObj::Shape(ShapeRef { slide: Some(slide.clone()), id }))
     }
 
+    fn add_slide(&mut self, host: &mut dyn Host, args: Args, named: &[(String, Value)]) -> R<Value> {
+        let index = need(args, named, 0, "index")?.to_i64()?;
+        let layout = need(args, named, 1, "layout")?.to_i32()?;
+        let count = self.slide_ids(host)?.len();
+        if index < 1 || index > count as i64 + 1 {
+            return Err(VbaError::with(9, format!("Slides.Add: Index out of range (1 to {})", count + 1)));
+        }
+        let mut opts = Map::new();
+        opts.insert("index".into(), json!(index - 1));
+        let names = layout_names(layout);
+        if !names.is_empty() {
+            let layouts = self.layouts(host)?;
+            if let Some((id, _)) = names.iter().find_map(|n| layouts.iter().find(|(_, x)| x.eq_ignore_ascii_case(n))) {
+                opts.insert("layoutId".into(), json!(id.as_ref()));
+            }
+        }
+        let out = self.now(host, slides_path(), "add", json!([opts]))?;
+        let id = out.get("id").and_then(id_str).ok_or_else(|| VbaError::with(1004, "Slides.Add: the app didn't say which slide it added"))?;
+        obj(PpObj::Slide(id))
+    }
+
     /// `object.name` or `object.name(args)`: a property's value or a method's result.
     pub fn member(&mut self, host: &mut dyn Host, o: &PpObj, name: &str, args: Args, named: &[(String, Value)]) -> R<Value> {
         let n = name.to_ascii_lowercase();
@@ -685,26 +708,7 @@ impl PowerPoint {
                 let id = ids.into_iter().find(|i| **i == *want).ok_or_else(|| VbaError::with(9, format!("Slides.FindBySlideID: no slide {want}")))?;
                 obj(PpObj::Slide(id))
             }
-            (PpObj::Slides, "add") => {
-                let index = need(args, named, 0, "index")?.to_i64()?;
-                let layout = need(args, named, 1, "layout")?.to_i32()?;
-                let count = self.slide_ids(host)?.len();
-                if index < 1 || index > count as i64 + 1 {
-                    return Err(VbaError::with(9, format!("Slides.Add: Index out of range (1 to {})", count + 1)));
-                }
-                let mut opts = Map::new();
-                opts.insert("index".into(), json!(index - 1));
-                let names = layout_names(layout);
-                if !names.is_empty() {
-                    let layouts = self.layouts(host)?;
-                    if let Some((id, _)) = names.iter().find_map(|n| layouts.iter().find(|(_, x)| x.eq_ignore_ascii_case(n))) {
-                        opts.insert("layoutId".into(), json!(id.as_ref()));
-                    }
-                }
-                let out = self.now(host, slides_path(), "add", json!([opts]))?;
-                let id = out.get("id").and_then(id_str).ok_or_else(|| VbaError::with(1004, "Slides.Add: the app didn't say which slide it added"))?;
-                obj(PpObj::Slide(id))
-            }
+            (PpObj::Slides, "add") => self.add_slide(host, args, named),
             (PpObj::Slides, "parent") => obj(PpObj::Presentation),
 
             // A slide.

@@ -544,31 +544,51 @@ fn pp_index(p: &Json, key: &str) -> Option<u64> {
     p.get(key)?.as_u64()?.checked_add(1)
 }
 
+fn pp_new_slide(command: &str, p: &Json, out: &mut Vec<String>) {
+    let s = |k: &str| p.get(k).and_then(Json::as_str);
+    let at = match p.get("at") {
+        None | Some(Json::Null) => Some("ActiveWindow.View.Slide.SlideIndex + 1".to_string()),
+        Some(v) => v.as_u64().and_then(|v| v.checked_add(1)).map(|v| v.to_string()),
+    };
+    let layout = match p.get("layout") {
+        None | Some(Json::Null) => {
+            // As the app does: Title and Content after a title slide, else the same layout.
+            Some("IIf(ActiveWindow.View.Slide.Layout = ppLayoutTitle, ppLayoutText, ActiveWindow.View.Slide.Layout)".to_string())
+        }
+        Some(v) => v.as_str().and_then(pp_layout).map(str::to_string),
+    };
+    let (Some(at), Some(layout)) = (at, layout) else { return not_recorded(command, out) };
+    out.push(format!("ActiveWindow.View.GotoSlide ActivePresentation.Slides.Add({at}, {layout}).SlideIndex"));
+    if let Some(t) = s("title") {
+        pp_text("ActiveWindow.View.Slide.Shapes(1).TextFrame.TextRange", t, true, out);
+    }
+    if let Some(b) = s("body") {
+        pp_text("ActiveWindow.View.Slide.Shapes(2).TextFrame.TextRange", b, true, out);
+    }
+}
+
+fn pp_insert_shape(command: &str, p: &Json, out: &mut Vec<String>) {
+    let s = |k: &str| p.get(k).and_then(Json::as_str);
+    let preset = s("preset").unwrap_or("rect");
+    if preset == "line" {
+        let f = |i: usize| p.get("rect").and_then(|r| r.get(i)).and_then(Json::as_f64);
+        let ends = (|| Some((pp_f(f(0)?)?, pp_f(f(1)?)?, pp_f(f(0)? + f(2)?.abs())?, pp_f(f(1)? + f(3)?.abs())?)))();
+        let Some((x1, y1, x2, y2)) = ends else { return not_recorded(command, out) };
+        out.push(format!("ActiveWindow.View.Slide.Shapes.AddLine({x1}, {y1}, {x2}, {y2}).Select"));
+        return;
+    }
+    let (Some(kind), Some([x, y, w, h])) = (pp_auto_shape(preset), pp_rect(p, (72.0, 72.0))) else {
+        return not_recorded(&format!("{command} {preset}"), out);
+    };
+    out.push(format!("ActiveWindow.View.Slide.Shapes.AddShape({kind}, {x}, {y}, {w}, {h}).Select"));
+    pp_new_text(p, out);
+}
+
 fn pp_line(command: &str, p: &Json, out: &mut Vec<String>) {
     let s = |k: &str| p.get(k).and_then(Json::as_str);
     let before = out.len();
     match command {
-        "slide.new" => {
-            let at = match p.get("at") {
-                None | Some(Json::Null) => Some("ActiveWindow.View.Slide.SlideIndex + 1".to_string()),
-                Some(v) => v.as_u64().and_then(|v| v.checked_add(1)).map(|v| v.to_string()),
-            };
-            let layout = match p.get("layout") {
-                None | Some(Json::Null) => {
-                    // As the app does: Title and Content after a title slide, else the same layout.
-                    Some("IIf(ActiveWindow.View.Slide.Layout = ppLayoutTitle, ppLayoutText, ActiveWindow.View.Slide.Layout)".to_string())
-                }
-                Some(v) => v.as_str().and_then(pp_layout).map(str::to_string),
-            };
-            let (Some(at), Some(layout)) = (at, layout) else { return not_recorded(command, out) };
-            out.push(format!("ActiveWindow.View.GotoSlide ActivePresentation.Slides.Add({at}, {layout}).SlideIndex"));
-            if let Some(t) = s("title") {
-                pp_text("ActiveWindow.View.Slide.Shapes(1).TextFrame.TextRange", t, true, out);
-            }
-            if let Some(b) = s("body") {
-                pp_text("ActiveWindow.View.Slide.Shapes(2).TextFrame.TextRange", b, true, out);
-            }
-        }
+        "slide.new" => return pp_new_slide(command, p, out),
         "slide.delete" => match (p.get("ids").and_then(Json::as_array), pp_index(p, "index")) {
             (Some(ids), _) => {
                 for id in ids.iter().filter_map(Json::as_u64).take(MAX_LINES) {
@@ -612,21 +632,7 @@ fn pp_line(command: &str, p: &Json, out: &mut Vec<String>) {
             out.push(format!("ActiveWindow.View.Slide.Shapes.AddTextbox(msoTextOrientationHorizontal, {x}, {y}, {w}, {h}).Select"));
             pp_new_text(p, out);
         }
-        "shape.insert" => {
-            let preset = s("preset").unwrap_or("rect");
-            if preset == "line" {
-                let f = |i: usize| p.get("rect").and_then(|r| r.get(i)).and_then(Json::as_f64);
-                let ends = (|| Some((pp_f(f(0)?)?, pp_f(f(1)?)?, pp_f(f(0)? + f(2)?.abs())?, pp_f(f(1)? + f(3)?.abs())?)))();
-                let Some((x1, y1, x2, y2)) = ends else { return not_recorded(command, out) };
-                out.push(format!("ActiveWindow.View.Slide.Shapes.AddLine({x1}, {y1}, {x2}, {y2}).Select"));
-                return;
-            }
-            let (Some(kind), Some([x, y, w, h])) = (pp_auto_shape(preset), pp_rect(p, (72.0, 72.0))) else {
-                return not_recorded(&format!("{command} {preset}"), out);
-            };
-            out.push(format!("ActiveWindow.View.Slide.Shapes.AddShape({kind}, {x}, {y}, {w}, {h}).Select"));
-            pp_new_text(p, out);
-        }
+        "shape.insert" => return pp_insert_shape(command, p, out),
         "text.insert" => pp_text("ActiveWindow.Selection.TextRange", s("text").unwrap_or(""), false, out),
         "text.set" if p.get("cell").is_none() => {
             let range = match p.get("id").and_then(Json::as_u64) {

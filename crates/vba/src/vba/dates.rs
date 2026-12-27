@@ -262,8 +262,10 @@ fn weekdayname(args: &[Value]) -> R<Value> {
     Ok(Value::str(if short { super::regional::weekday_abbr(index) } else { super::regional::weekday_name(index) }))
 }
 
+type DateOperation = fn(&[Value]) -> R<Value>;
+
 pub(super) fn call(name: &str, args: &[Value]) -> Option<R<Value>> {
-    let (max, operation): (usize, fn(&[Value]) -> R<Value>) = match name.to_ascii_lowercase().as_str() {
+    let (max, operation): (usize, DateOperation) = match name.to_ascii_lowercase().as_str() {
         "dateadd" => (3, dateadd),
         "datediff" => (5, datediff),
         "datepart" => (4, datepart),

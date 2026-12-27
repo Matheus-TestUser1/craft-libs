@@ -1,5 +1,5 @@
 //! Synchronous project events. Ordered connections live in typed WithEvents slots.
-use super::*;
+use super::{Arg, ArgVal, Interp, Obj, Slot, Ty, Value, VbaError, X, coerce, compile_err, slot};
 impl Interp<'_> {
     pub(super) fn bind_event(&mut self, s: &Slot, value: &Value) -> X<()> {
         let old = s.borrow();

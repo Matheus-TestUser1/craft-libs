@@ -1,5 +1,5 @@
 //! Declaration metadata is inspected without executing expressions or property getters.
-use super::*;
+use super::{Expr, Interp, ProcKind, Ty, UnOp, Value, VbaError, X, builtins, ty_of};
 use crate::vba::ops_context::{Declared, result_type};
 #[derive(Clone, Debug)]
 pub(super) struct Shape {

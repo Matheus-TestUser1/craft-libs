@@ -796,30 +796,23 @@ impl Excel {
         }
     }
 
-    /// `object.name` or `object.name(args)`: a property's value or a method's result.
-    pub fn member(&mut self, host: &mut dyn Host, o: &XlObj, name: &str, args: Args, named: &[(String, Value)]) -> R<Value> {
-        let o = self.relocated(o);
-        let o = &o;
-        let args = args.iter().map(|v| self.relocated_value(v)).collect::<Vec<_>>();
-        let args = args.as_slice();
-        let named = named.iter().map(|(k, v)| (k.clone(), self.relocated_value(v))).collect::<Vec<_>>();
-        let named = named.as_slice();
+    fn relocated_member(&mut self, host: &mut dyn Host, o: &XlObj, name: &str, args: Args, named: &[(String, Value)]) -> R<Option<Value>> {
         let n = name.to_ascii_lowercase();
         if matches!(n.as_str(), "copy" | "move")
             && self.owner_uid.is_some()
             && let Some(result) = self.transfer_sheet(host, o, &n, args, named)?
         {
-            return Ok(result);
+            return Ok(Some(result));
         }
         if matches!(n.as_str(), "copy" | "cut")
             && (matches!(o, XlObj::Range(_)) || matches!(o,XlObj::InWorkbook(_,inner) if matches!(inner.as_ref(),XlObj::Range(_))))
             && self.owner_uid.is_some()
             && let Some(result) = self.cross_copy(host, o, &n, args, named)?
         {
-            return Ok(result);
+            return Ok(Some(result));
         }
         if let XlObj::InWorkbook(id, inner) = o {
-            return self.scoped_member(host, *id, inner, name, args, named);
+            return self.scoped_member(host, *id, inner, name, args, named).map(Some);
         }
         if !self.bound
             && self.owner_uid.is_some()
@@ -842,9 +835,24 @@ impl Excel {
         {
             let active = self.active_book(host)?;
             if Some(active) != self.owner_uid {
-                return self.scoped_member(host, active, o, name, args, named);
+                return self.scoped_member(host, active, o, name, args, named).map(Some);
             }
             self.forget();
+        }
+        Ok(None)
+    }
+
+    /// `object.name` or `object.name(args)`: a property's value or a method's result.
+    pub fn member(&mut self, host: &mut dyn Host, o: &XlObj, name: &str, args: Args, named: &[(String, Value)]) -> R<Value> {
+        let o = self.relocated(o);
+        let o = &o;
+        let args = args.iter().map(|v| self.relocated_value(v)).collect::<Vec<_>>();
+        let args = args.as_slice();
+        let named = named.iter().map(|(k, v)| (k.clone(), self.relocated_value(v))).collect::<Vec<_>>();
+        let named = named.as_slice();
+        let n = name.to_ascii_lowercase();
+        if let Some(value) = self.relocated_member(host, o, name, args, named)? {
+            return Ok(value);
         }
         let obj = |x: XlObj| Ok(Value::Object(crate::vba::value::Obj::Xl(x)));
         match (o, n.as_str()) {

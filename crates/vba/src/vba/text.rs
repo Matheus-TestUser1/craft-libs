@@ -10,7 +10,7 @@ impl Text {
         Self { text: text.into(), raw: None }
     }
     pub fn packed(bytes: Vec<u8>) -> Self {
-        let units: Vec<u16> = bytes.chunks_exact(2).filter_map(|b| <[u8; 2]>::try_from(b).ok()).map(u16::from_le_bytes).collect();
+        let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().copied().map(u16::from_le_bytes).collect();
         Self { text: String::from_utf16_lossy(&units).into(), raw: Some(bytes.into()) }
     }
     pub fn from_bytes(bytes: Vec<u8>) -> Self {

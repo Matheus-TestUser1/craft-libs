@@ -1,5 +1,5 @@
 //! Project interfaces retain arena identity and dispatch through implemented members.
-use super::*;
+use super::{ArgVal, Interp, Obj, Param, Proc, ProcKind, Value, VbaError, X, compile_err};
 impl Interp<'_> {
     pub(super) fn class_supports(&self, concrete: &str, interface: &str) -> bool {
         concrete.eq_ignore_ascii_case(interface)

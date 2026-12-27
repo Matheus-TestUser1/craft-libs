@@ -391,8 +391,8 @@ impl Doc {
 
     fn text_of(&self, a: Pos, b: Pos) -> String {
         let mut out = String::new();
-        for pi in a.0..=b.0 {
-            let p = &self.paras[pi];
+        for (offset, p) in self.paras[a.0..=b.0].iter().enumerate() {
+            let pi = a.0 + offset;
             let from = if pi == a.0 { a.1 } else { 0 };
             let to = if pi == b.0 { b.1 } else { p.chars.len() };
             out.extend(p.chars[from..to].iter().map(|(c, _)| *c));
@@ -405,8 +405,8 @@ impl Doc {
 
     fn fmts_of(&self, a: Pos, b: Pos) -> Vec<Fmt> {
         let mut v = Vec::new();
-        for pi in a.0..=b.0 {
-            let p = &self.paras[pi];
+        for (offset, p) in self.paras[a.0..=b.0].iter().enumerate() {
+            let pi = a.0 + offset;
             let from = if pi == a.0 { a.1 } else { 0 };
             let to = if pi == b.0 { b.1 } else { p.chars.len() };
             v.extend(p.chars[from..to].iter().map(|(_, f)| f.clone()));
@@ -643,11 +643,12 @@ impl Doc {
                 if a == b {
                     apply(&mut self.paras[a.0].mark);
                 }
-                for pi in a.0..=b.0 {
-                    let len = self.paras[pi].chars.len();
+                for (offset, p) in self.paras[a.0..=b.0].iter_mut().enumerate() {
+                    let pi = a.0 + offset;
+                    let len = p.chars.len();
                     let from = if pi == a.0 { a.1 } else { 0 };
                     let to = if pi == b.0 { b.1 } else { len };
-                    for (_, f) in &mut self.paras[pi].chars[from..to] {
+                    for (_, f) in &mut p.chars[from..to] {
                         apply(f);
                     }
                 }

@@ -1,6 +1,6 @@
 //! Erase prepares bounded defaults before changing storage. Existing record field slots
 //! remain addressable when a callee holds a ByRef argument into a fixed array.
-use super::*;
+use super::{Array, Interp, Rc, RefCell, Slot, Ty, Value, VbaError, X};
 
 enum Reset {
     Slot(Slot, Value),

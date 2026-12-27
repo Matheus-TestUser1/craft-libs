@@ -1,5 +1,11 @@
 //! VBA disk layout is bounded, packed and independent of native ABI layout.
-use super::*;
+#[cfg(test)]
+use super::{Failure, Program, slot};
+
+use super::{
+    Arg, Array, Currency, Expr, Fail, Interp, R, Rc, RefCell, Slot, Ty, Value, Var, VbaError, X, compile_err, default_of, json, slot_value, state_type_name,
+    ty_of,
+};
 use serde_json::Value as Json;
 const MAX: usize = 1 << 20;
 impl Interp<'_> {

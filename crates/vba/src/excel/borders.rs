@@ -1,5 +1,5 @@
 //! Border objects use the host's existing cell style engine.
-use super::*;
+use super::{Args, Excel, Host, Json, R, Value, VbaError, XlObj, XlRange, json};
 impl Excel {
     pub(super) fn border_member_or_object(&mut self, host: &mut dyn Host, r: XlRange, args: Args, named: &[(String, Value)]) -> R<Value> {
         if args.is_empty() && named.is_empty() {

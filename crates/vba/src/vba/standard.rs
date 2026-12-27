@@ -16,7 +16,7 @@ fn switch(args: &[Value]) -> R<Value> {
         return Err(VbaError::new(450));
     }
     // The interpreter has already evaluated every argument, including later pairs.
-    for pair in args.chunks_exact(2) {
+    for pair in args.as_chunks::<2>().0 {
         let condition = pair.first().ok_or_else(|| VbaError::new(449))?;
         if !matches!(condition, Value::Null) && condition.to_bool()? {
             return pair.get(1).cloned().ok_or_else(|| VbaError::new(449));

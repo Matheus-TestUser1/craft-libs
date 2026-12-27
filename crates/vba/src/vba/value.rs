@@ -7,6 +7,9 @@ use crate::excel::XlObj;
 use crate::powerpoint::PpObj;
 use crate::word::WdObj;
 
+/// Ordered values and their optional collection keys.
+pub type CollectionItems = Rc<RefCell<Vec<(Option<String>, Value)>>>;
+
 impl Obj {
     /// An object of the host application (its model answers for it).
     pub fn is_host(&self) -> bool {
@@ -235,7 +238,7 @@ pub enum Obj {
     /// The `Debug` object.
     Debug,
     /// A `Collection`.
-    Collection(Rc<RefCell<Vec<(Option<String>, Value)>>>),
+    Collection(CollectionItems),
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -11,13 +11,15 @@ use std::rc::Rc;
 
 use serde_json::json;
 
-use super::ast::*;
+use super::ast::{Arg, BinOp, CaseTest, ExitKind, Expr, Line, ModuleAst, NativeDecl, OnError, Param, Proc, ProcKind, RecordDecl, Stmt, UnOp, VarDecl};
 use super::builtins;
 use super::currency::Currency;
 use super::ops;
 use super::value::{Array, Obj, R, Value, VbaError};
 use crate::host::Host;
 use crate::model::{App, Model};
+
+type EvaluatedArgs<T> = (Vec<T>, Vec<(String, T)>);
 
 mod binary;
 #[cfg(test)]
@@ -959,7 +961,7 @@ impl<'a> Interp<'a> {
     }
 
     /// Arguments as values (left-out ones as `Missing`), and the named ones.
-    fn eval_args(&mut self, args: &[Arg]) -> X<(Vec<Value>, Vec<(String, Value)>)> {
+    fn eval_args(&mut self, args: &[Arg]) -> X<EvaluatedArgs<Value>> {
         let mut pos = Vec::new();
         let mut named = Vec::new();
         for a in args {
@@ -976,7 +978,7 @@ impl<'a> Interp<'a> {
     }
 
     /// Arguments for a procedure: variables by reference.
-    fn proc_args(&mut self, args: &[Arg]) -> X<(Vec<ArgVal>, Vec<(String, ArgVal)>)> {
+    fn proc_args(&mut self, args: &[Arg]) -> X<EvaluatedArgs<ArgVal>> {
         let mut pos = Vec::new();
         let mut named = Vec::new();
         for a in args {
@@ -1522,7 +1524,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn collection(&mut self, c: &Rc<RefCell<Vec<(Option<String>, Value)>>>, m: &str, vals: Vec<Value>) -> X<Value> {
+    fn collection(&mut self, c: &super::value::CollectionItems, m: &str, vals: Vec<Value>) -> X<Value> {
         let find = |c: &Vec<(Option<String>, Value)>, key: &Value| -> R<usize> {
             match key {
                 Value::Str(k) => c.iter().position(|(n, _)| n.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(k))).ok_or(VbaError::new(5)),
@@ -2058,6 +2060,148 @@ impl<'a> Interp<'a> {
         Ok(Value::Array(Rc::new(RefCell::new(a))))
     }
 
+    fn exec_declarations(&mut self, line: &Line, vars: &[VarDecl]) -> X<Flow> {
+        for d in vars {
+            let key = d.name.to_ascii_lowercase();
+            // Declarations aren't executable: a Dim inside a loop doesn't reset the variable.
+            if self.frames.last().is_some_and(|f| f.locals.contains_key(&key)) {
+                continue;
+            }
+            let frame = self.frame()?;
+            let persistent = frame.is_static || matches!(line.stmt, Stmt::Static(_));
+            let static_key = (frame.instance, frame.module, frame.procedure, key.clone());
+            if persistent && let Some(s) = self.statics.get(&static_key).cloned() {
+                if let Some(f) = self.frame_mut() {
+                    f.locals.insert(key, s);
+                }
+                continue;
+            }
+            if d.with_events {
+                return Err(self.fail(compile_err("WithEvents is only valid at class module level")));
+            }
+            if let Some(s) = self.special_declaration(frame.module, d)? {
+                if persistent {
+                    self.statics.insert(static_key, s.clone());
+                }
+                if let Some(f) = self.frame_mut() {
+                    f.locals.insert(key, s);
+                }
+                continue;
+            }
+            let ty = ty_of(d.ty.as_deref());
+            let value = match &d.dims {
+                Some(dims) if !dims.is_empty() => {
+                    let b = self.bounds(dims)?;
+                    self.new_array(b, ty)?
+                }
+                Some(_) => Value::Empty,
+                None if d.new_object && d.ty.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("collection")) => {
+                    Value::Object(Obj::Collection(Rc::new(RefCell::new(Vec::new()))))
+                }
+                None => default_of(ty),
+            };
+            let s = if d.dims.is_some() { array_slot(value, ty) } else { slot(value, ty) };
+            s.borrow_mut().dynamic_array = d.dims.as_ref().is_some_and(Vec::is_empty);
+            s.borrow_mut().declared = d.ty.clone();
+            if d.new_object {
+                s.borrow_mut().auto_new = d.ty.clone();
+            }
+            if persistent {
+                self.statics.insert(static_key, s.clone());
+            }
+            if let Some(f) = self.frame_mut() {
+                f.locals.insert(key, s);
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn exec_redim(&mut self, preserve: &bool, vars: &[super::ast::ArrayRedim]) -> X<Flow> {
+        for (name, dims) in vars {
+            let s = self.var(name)?;
+            self.ensure_array_unlocked(&s)?;
+            if s.borrow().array && !s.borrow().dynamic_array {
+                return Err(self.fail(VbaError::new(10)));
+            }
+            let b = self.bounds(dims)?;
+            let ty = s.borrow().ty;
+            let fresh = if ty == Ty::Record {
+                let name = s.borrow().declared.clone().ok_or_else(|| self.fail(VbaError::new(13)))?;
+                self.record_array(self.frame()?.module, &name, b, 0)?
+            } else {
+                self.new_array(b, ty)?
+            };
+            let fresh = self.fixed_value(s.borrow().fixed_len, fresh, true)?;
+            if *preserve && let (Value::Array(old), Value::Array(new)) = (s.borrow().value.clone(), &fresh) {
+                let old = old.borrow();
+                let mut new = new.borrow_mut();
+                // Every index the old and new bounds share keeps its element.
+                if old.bounds.len() == new.bounds.len() {
+                    let total = old.data.len();
+                    for flat in 0..total {
+                        let mut rest = flat;
+                        let mut idx = vec![0i64; old.bounds.len()];
+                        for (k, (lo, hi)) in old.bounds.iter().enumerate().rev() {
+                            let len = (hi - lo + 1).max(1) as usize;
+                            if let Some(slot) = idx.get_mut(k) {
+                                *slot = lo + (rest % len) as i64;
+                            }
+                            rest /= len;
+                        }
+                        if let (Ok(v), true) = (old.get(&idx), new.index(&idx).is_ok()) {
+                            let _ = new.set(&idx, v);
+                        }
+                    }
+                }
+            }
+            let mut v = s.borrow_mut();
+            v.value = fresh;
+            v.array = true;
+            v.dynamic_array = true;
+        }
+        Ok(Flow::Next)
+    }
+
+    fn exec_select(&mut self, expr: &Expr, cases: &[(Vec<CaseTest>, Vec<Line>)], otherwise: &Option<Vec<Line>>) -> X<Flow> {
+        let declared = self.expression_context(expr, 0, self.frames.len().saturating_sub(1))?;
+        let v = self.eval_value(expr)?;
+        let text = self.compare_text();
+        for (tests, body) in cases {
+            let mut hit = false;
+            for t in tests {
+                hit = match t {
+                    CaseTest::Value(e) => {
+                        let xt = self.expression_context(e, 0, self.frames.len().saturating_sub(1))?;
+                        let x = self.eval_value(e)?;
+                        self.x(super::ops_context::binary(BinOp::Eq, &v, &x, declared, xt, text))? == Value::Bool(true)
+                    }
+                    CaseTest::Range(a, b) => {
+                        let at = self.expression_context(a, 0, self.frames.len().saturating_sub(1))?;
+                        let bt = self.expression_context(b, 0, self.frames.len().saturating_sub(1))?;
+                        let (a, b) = (self.eval_value(a)?, self.eval_value(b)?);
+                        self.x(super::ops_context::binary(BinOp::Ge, &v, &a, declared, at, text))? == Value::Bool(true)
+                            && self.x(super::ops_context::binary(BinOp::Le, &v, &b, declared, bt, text))? == Value::Bool(true)
+                    }
+                    CaseTest::Is(op, e) => {
+                        let xt = self.expression_context(e, 0, self.frames.len().saturating_sub(1))?;
+                        let x = self.eval_value(e)?;
+                        matches!(self.x(super::ops_context::binary(*op, &v, &x, declared, xt, text))?, Value::Bool(true))
+                    }
+                };
+                if hit {
+                    break;
+                }
+            }
+            if hit {
+                return self.block(body);
+            }
+        }
+        match otherwise {
+            Some(body) => self.block(body),
+            None => Ok(Flow::Next),
+        }
+    }
+
     fn exec(&mut self, line: &Line) -> X<Flow> {
         match &line.stmt {
             Stmt::FileOpen { path, number, mode, access, lock, length } => {
@@ -2121,110 +2265,12 @@ impl<'a> Interp<'a> {
                 self.file_transfer(*write, number, position.as_ref(), target)?;
                 Ok(Flow::Next)
             }
-            Stmt::Dim(vars) | Stmt::Static(vars) => {
-                for d in vars {
-                    let key = d.name.to_ascii_lowercase();
-                    // Declarations aren't executable: a Dim inside a loop doesn't reset the variable.
-                    if self.frames.last().is_some_and(|f| f.locals.contains_key(&key)) {
-                        continue;
-                    }
-                    let frame = self.frame()?;
-                    let persistent = frame.is_static || matches!(line.stmt, Stmt::Static(_));
-                    let static_key = (frame.instance, frame.module, frame.procedure, key.clone());
-                    if persistent && let Some(s) = self.statics.get(&static_key).cloned() {
-                        if let Some(f) = self.frame_mut() {
-                            f.locals.insert(key, s);
-                        }
-                        continue;
-                    }
-                    if d.with_events {
-                        return Err(self.fail(compile_err("WithEvents is only valid at class module level")));
-                    }
-                    if let Some(s) = self.special_declaration(frame.module, d)? {
-                        if persistent {
-                            self.statics.insert(static_key, s.clone());
-                        }
-                        if let Some(f) = self.frame_mut() {
-                            f.locals.insert(key, s);
-                        }
-                        continue;
-                    }
-                    let ty = ty_of(d.ty.as_deref());
-                    let value = match &d.dims {
-                        Some(dims) if !dims.is_empty() => {
-                            let b = self.bounds(dims)?;
-                            self.new_array(b, ty)?
-                        }
-                        Some(_) => Value::Empty,
-                        None if d.new_object && d.ty.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("collection")) => {
-                            Value::Object(Obj::Collection(Rc::new(RefCell::new(Vec::new()))))
-                        }
-                        None => default_of(ty),
-                    };
-                    let s = if d.dims.is_some() { array_slot(value, ty) } else { slot(value, ty) };
-                    s.borrow_mut().dynamic_array = d.dims.as_ref().is_some_and(Vec::is_empty);
-                    s.borrow_mut().declared = d.ty.clone();
-                    if d.new_object {
-                        s.borrow_mut().auto_new = d.ty.clone();
-                    }
-                    if persistent {
-                        self.statics.insert(static_key, s.clone());
-                    }
-                    if let Some(f) = self.frame_mut() {
-                        f.locals.insert(key, s);
-                    }
-                }
-                Ok(Flow::Next)
-            }
+            Stmt::Dim(vars) | Stmt::Static(vars) => self.exec_declarations(line, vars),
             Stmt::RaiseEvent(name, args) => {
                 self.raise_event(name, args)?;
                 Ok(Flow::Next)
             }
-            Stmt::ReDim { preserve, vars } => {
-                for (name, dims) in vars {
-                    let s = self.var(name)?;
-                    self.ensure_array_unlocked(&s)?;
-                    if s.borrow().array && !s.borrow().dynamic_array {
-                        return Err(self.fail(VbaError::new(10)));
-                    }
-                    let b = self.bounds(dims)?;
-                    let ty = s.borrow().ty;
-                    let fresh = if ty == Ty::Record {
-                        let name = s.borrow().declared.clone().ok_or_else(|| self.fail(VbaError::new(13)))?;
-                        self.record_array(self.frame()?.module, &name, b, 0)?
-                    } else {
-                        self.new_array(b, ty)?
-                    };
-                    let fresh = self.fixed_value(s.borrow().fixed_len, fresh, true)?;
-                    if *preserve && let (Value::Array(old), Value::Array(new)) = (s.borrow().value.clone(), &fresh) {
-                        let old = old.borrow();
-                        let mut new = new.borrow_mut();
-                        // Every index the old and new bounds share keeps its element.
-                        if old.bounds.len() == new.bounds.len() {
-                            let total = old.data.len();
-                            for flat in 0..total {
-                                let mut rest = flat;
-                                let mut idx = vec![0i64; old.bounds.len()];
-                                for (k, (lo, hi)) in old.bounds.iter().enumerate().rev() {
-                                    let len = (hi - lo + 1).max(1) as usize;
-                                    if let Some(slot) = idx.get_mut(k) {
-                                        *slot = lo + (rest % len) as i64;
-                                    }
-                                    rest /= len;
-                                }
-                                if let (Ok(v), true) = (old.get(&idx), new.index(&idx).is_ok()) {
-                                    let _ = new.set(&idx, v);
-                                }
-                            }
-                        }
-                    }
-                    let mut v = s.borrow_mut();
-                    v.value = fresh;
-                    v.array = true;
-                    v.dynamic_array = true;
-                }
-                Ok(Flow::Next)
-            }
+            Stmt::ReDim { preserve, vars } => self.exec_redim(preserve, vars),
             Stmt::Const(list) => {
                 let module = self.frame()?.module;
                 for (name, e) in list {
@@ -2282,45 +2328,7 @@ impl<'a> Interp<'a> {
                     None => Ok(Flow::Next),
                 }
             }
-            Stmt::Select { expr, cases, otherwise } => {
-                let declared = self.expression_context(expr, 0, self.frames.len().saturating_sub(1))?;
-                let v = self.eval_value(expr)?;
-                let text = self.compare_text();
-                for (tests, body) in cases {
-                    let mut hit = false;
-                    for t in tests {
-                        hit = match t {
-                            CaseTest::Value(e) => {
-                                let xt = self.expression_context(e, 0, self.frames.len().saturating_sub(1))?;
-                                let x = self.eval_value(e)?;
-                                self.x(super::ops_context::binary(BinOp::Eq, &v, &x, declared, xt, text))? == Value::Bool(true)
-                            }
-                            CaseTest::Range(a, b) => {
-                                let at = self.expression_context(a, 0, self.frames.len().saturating_sub(1))?;
-                                let bt = self.expression_context(b, 0, self.frames.len().saturating_sub(1))?;
-                                let (a, b) = (self.eval_value(a)?, self.eval_value(b)?);
-                                self.x(super::ops_context::binary(BinOp::Ge, &v, &a, declared, at, text))? == Value::Bool(true)
-                                    && self.x(super::ops_context::binary(BinOp::Le, &v, &b, declared, bt, text))? == Value::Bool(true)
-                            }
-                            CaseTest::Is(op, e) => {
-                                let xt = self.expression_context(e, 0, self.frames.len().saturating_sub(1))?;
-                                let x = self.eval_value(e)?;
-                                matches!(self.x(super::ops_context::binary(*op, &v, &x, declared, xt, text))?, Value::Bool(true))
-                            }
-                        };
-                        if hit {
-                            break;
-                        }
-                    }
-                    if hit {
-                        return self.block(body);
-                    }
-                }
-                match otherwise {
-                    Some(body) => self.block(body),
-                    None => Ok(Flow::Next),
-                }
-            }
+            Stmt::Select { expr, cases, otherwise } => self.exec_select(expr, cases, otherwise),
             Stmt::For { var, from, to, step, body } => {
                 let counter_type = self.expression_context(var, 0, self.frames.len().saturating_sub(1))?;
                 let step_type = step

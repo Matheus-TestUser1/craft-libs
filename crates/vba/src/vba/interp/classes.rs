@@ -1,5 +1,11 @@
 //! User class instances. Arena handles avoid Rust reference cycles and cross-host pointers.
-use super::*;
+#[cfg(test)]
+use super::{Program, json};
+
+use super::{
+    ArgVal, Array, BTreeSet, HashMap, Interp, Obj, ProcKind, R, Rc, RefCell, Slot, Ty, Value, VbaError, X, array_slot, compile_err, default_of, slot,
+    slot_value, state_type_name, ty_of,
+};
 use crate::vba::value::ClassRef;
 
 pub(super) const MAX_INSTANCES: usize = 1024;

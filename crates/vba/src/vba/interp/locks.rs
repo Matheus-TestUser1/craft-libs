@@ -1,5 +1,5 @@
 //! Scoped storage leases survive forwarding and are released on every stack exit.
-use super::*;
+use super::{Array, Expr, Interp, R, Rc, RefCell, Slot, Ty, Value, VbaError, X, slot};
 use std::cell::Cell;
 #[derive(Clone, Debug)]
 pub(super) struct ArrayLease {

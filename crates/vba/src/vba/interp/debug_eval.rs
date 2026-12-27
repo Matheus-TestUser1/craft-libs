@@ -1,5 +1,5 @@
 //! Automatic inspection reads stored values. Explicit Immediate commands use normal VBA.
-use super::*;
+use super::{BinOp, Expr, Interp, Line, Obj, R, Slot, Stmt, Value, VbaError, X, builtins, num_literal};
 use serde_json::{Value as Json, json};
 type D<T> = Result<T, String>;
 fn message(e: VbaError) -> String {

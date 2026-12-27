@@ -1,6 +1,6 @@
 //! Structured error recovery keeps the failed block/loop live while the handler executes.
 //! GoSub also retains its Rust continuation; neither operation replays preceding writes.
-use super::*;
+use super::{END, ExitKind, Fail, Flow, Interp, Line, OnErr, Stmt, Ty, Value, VbaError, X, compile_err, debugger, expression_types};
 
 // Innermost first. A leaf points just past the label; each parent points at
 // the enclosing statement, whose header must not be executed on the way in.

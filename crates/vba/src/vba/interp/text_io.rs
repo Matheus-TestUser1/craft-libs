@@ -1,5 +1,8 @@
 //! Sequential text statements use the same explicitly authorized host file capability.
-use super::*;
+#[cfg(test)]
+use super::Program;
+
+use super::{Expr, Interp, Ty, Value, VbaError, X, compile_err, default_of, json};
 use crate::vba::ast::PrintItem;
 use chrono::{Datelike, Timelike};
 use serde_json::Value as Json;

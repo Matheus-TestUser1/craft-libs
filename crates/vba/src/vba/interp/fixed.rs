@@ -1,5 +1,5 @@
 //! Fixed-length strings use UTF-16 lengths and bounded allocations.
-use super::*;
+use super::{Array, Expr, Interp, Rc, RefCell, Slot, Value, VarDecl, VbaError, X, compile_err};
 impl Interp<'_> {
     pub(super) fn fixed_length(&mut self, module: usize, expr: &Expr) -> X<usize> {
         let v = self.const_value(module, expr)?;

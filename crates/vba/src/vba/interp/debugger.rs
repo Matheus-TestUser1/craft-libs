@@ -1,5 +1,8 @@
 //! Debugger pauses keep the live Rust stack. Automatic inspection never invokes user code.
-use super::*;
+#[cfg(test)]
+use super::{Array, Failure, RefCell};
+
+use super::{BTreeMap, BTreeSet, Expr, Fail, HashMap, Interp, Line, Obj, OnErr, Program, Rc, Slot, Stmt, Value, VbaError, X};
 use serde_json::{Value as Json, json};
 #[derive(Clone)]
 struct Point {

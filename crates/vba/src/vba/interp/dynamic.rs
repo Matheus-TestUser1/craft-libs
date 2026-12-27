@@ -1,5 +1,8 @@
 //! VBA late binding. Reuse the ordinary member dispatcher and the isolated COM broker.
-use super::*;
+#[cfg(test)]
+use super::{Failure, Program, json};
+
+use super::{ArgVal, Interp, Obj, ProcKind, Rc, RefCell, Value, VbaError, X};
 
 impl Interp<'_> {
     /// The existing CreateObject rules, shared by GetObject("", Class).

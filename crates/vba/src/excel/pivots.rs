@@ -3,8 +3,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use super::{
+    Args, Excel, Host, Json, R, Value, VbaError, XlObj, XlRange, json,
     operations::{bind, put},
-    *,
+    to_value,
 };
 use crate::vba::value::Obj;
 
@@ -468,7 +469,7 @@ impl Excel {
                     return Err(VbaError::new(450));
                 }
                 let mut pairs = Vec::with_capacity(rest.len() / 2);
-                for chunk in rest.chunks_exact(2) {
+                for chunk in rest.as_chunks::<2>().0 {
                     let f = chunk.first().ok_or(VbaError::new(449))?.to_str()?;
                     let val = match chunk.get(1).ok_or(VbaError::new(449))? {
                         Value::Bool(b) => json!(b),

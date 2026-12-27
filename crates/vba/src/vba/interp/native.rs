@@ -1,5 +1,5 @@
 //! Verified native signatures. No workbook-controlled symbol lookup, pointer or dynamic ABI.
-use super::*;
+use super::{Arg, ArgVal, Interp, NativeDecl, R, Value, VbaError, X, compile_err};
 const SYSTEM_TIME_FIELDS: [&str; 8] = ["wYear", "wMonth", "wDayOfWeek", "wDay", "wHour", "wMinute", "wSecond", "wMilliseconds"];
 impl Interp<'_> {
     pub(super) fn find_native(&self, name: &str) -> X<Option<(usize, NativeDecl)>> {

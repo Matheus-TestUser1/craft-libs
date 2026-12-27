@@ -59,8 +59,12 @@ impl<'a> Reader<'a> {
             if !n.is_multiple_of(2) {
                 return Err("invalid UTF-16 MSForms string".into());
             }
-            let words =
-                bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b.first().copied().unwrap_or(0), b.get(1).copied().unwrap_or(0)])).collect::<Vec<_>>();
+            let words = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| u16::from_le_bytes([b.first().copied().unwrap_or(0), b.get(1).copied().unwrap_or(0)]))
+                .collect::<Vec<_>>();
             String::from_utf16(&words).map_err(|_| "invalid UTF-16 MSForms string")?
         };
         self.take((4 - n % 4) % 4)?;

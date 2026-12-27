@@ -56,6 +56,30 @@ fn wide_suffix(chars: &[char], at: usize) -> bool {
     }
 }
 
+fn date_or_hash(chars: &[char], i: usize) -> (Tok, usize) {
+    // File numbers remain Hash tokens. Only a complete, valid date/time
+    // within the same physical line becomes a Date token.
+    let mut end = None;
+    for k in i + 1..chars.len().min(i.saturating_add(130)) {
+        match chars.get(k) {
+            Some('#') => {
+                end = Some(k);
+                break;
+            }
+            Some('\r' | '\n') => break,
+            _ => {}
+        }
+    }
+    if let Some((end, value)) = end.and_then(|end| {
+        let text: String = chars.get(i + 1..end)?.iter().collect();
+        super::date_literal::parse(&text).map(|value| (end, value))
+    }) {
+        (Tok::Date(value), end + 1)
+    } else {
+        (Tok::Hash, i + 1)
+    }
+}
+
 pub fn lex(src: &str) -> Result<Vec<Token>, (u32, String)> {
     if src.len() > MAX_SOURCE {
         return Err((1, "the module is too long".into()));
@@ -70,29 +94,9 @@ pub fn lex(src: &str) -> Result<Vec<Token>, (u32, String)> {
         // Statement start: `Rem` comments.
         match c {
             '#' => {
-                // File numbers remain Hash tokens. Only a complete, valid date/time
-                // within the same physical line becomes a Date token.
-                let mut end = None;
-                for k in i + 1..chars.len().min(i.saturating_add(130)) {
-                    match chars.get(k) {
-                        Some('#') => {
-                            end = Some(k);
-                            break;
-                        }
-                        Some('\r' | '\n') => break,
-                        _ => {}
-                    }
-                }
-                if let Some((end, value)) = end.and_then(|end| {
-                    let text: String = chars.get(i + 1..end)?.iter().collect();
-                    super::date_literal::parse(&text).map(|value| (end, value))
-                }) {
-                    push(&mut out, Tok::Date(value), line);
-                    i = end + 1;
-                } else {
-                    push(&mut out, Tok::Hash, line);
-                    i += 1;
-                }
+                let (token, next) = date_or_hash(&chars, i);
+                push(&mut out, token, line);
+                i = next;
             }
 
             '\r' => {

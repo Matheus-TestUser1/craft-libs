@@ -1,7 +1,7 @@
 //! Declaration characters bind names statically; they never coerce a use-site value.
 use super::{PResult, Parser};
 use crate::vba::{
-    ast::*,
+    ast::{Arg, Expr, Line, ModuleAst, ProcKind, Stmt, VarDecl},
     lexer::{Tok, Token},
 };
 use std::collections::{BTreeMap, BTreeSet};

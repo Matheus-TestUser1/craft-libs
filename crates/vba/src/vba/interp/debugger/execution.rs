@@ -1,5 +1,5 @@
 //! Live pause checkpoints and fault inspection. Relocation never crosses a Rust continuation.
-use super::*;
+use super::{BTreeMap, BTreeSet, Fail, Interp, Json, Line, OnErr, Resume, VbaError, X, clipped, json};
 impl Interp<'_> {
     pub(in crate::vba::interp) fn debug_targets(&self, lines: &[Line]) -> BTreeMap<u32, usize> {
         if self.frames.last().is_none_or(|f| f.handling || f.gosub_depth > 0) {

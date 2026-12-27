@@ -1,5 +1,5 @@
 //! Validate all procedure labels before any procedure body can execute.
-use super::*;
+use super::{Line, OnError, PResult, Stmt};
 use std::collections::BTreeSet;
 pub(super) fn validate_branches(body: &[Line]) -> PResult<()> {
     let mut pending = vec![body];

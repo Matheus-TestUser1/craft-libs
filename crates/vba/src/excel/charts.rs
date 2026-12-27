@@ -1,7 +1,8 @@
 //! Embedded charts use native model identities, including individual series.
 use super::{
+    Args, Array, Excel, Host, Json, R, Rc, Value, VbaError, XlObj, json,
     operations::{bind, put},
-    *,
+    to_json, to_value,
 };
 use crate::vba::value::Obj;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

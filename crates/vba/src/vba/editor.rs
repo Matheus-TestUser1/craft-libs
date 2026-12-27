@@ -1,5 +1,8 @@
 //! Read-only project symbols from the existing parser. Never runs macros or loads libraries.
-use super::{Program, ast::*};
+use super::{
+    Program,
+    ast::{Line, Param, ProcKind, Stmt, VarDecl},
+};
 use serde_json::{Value as Json, json};
 fn short(s: &str) -> String {
     s.chars().take(255).collect()
@@ -45,7 +48,7 @@ struct Symbols {
     truncated: bool,
 }
 impl Symbols {
-    fn add(&mut self, name: &str, kind: &str, ty: &str, scope: &str, line: u32, public: bool, signature: String) {
+    fn add(&mut self, name: &str, kind: &str, ty: &str, scope: &str, (line, public): (u32, bool), signature: String) {
         if self.rows.len() >= self.limit {
             self.truncated = true;
             return;
@@ -55,7 +58,7 @@ impl Symbols {
     fn var(&mut self, v: &VarDecl, kind: &str, scope: &str, line: u32, public: bool) {
         let ty = v.ty.as_deref().unwrap_or("Variant");
         let signature = format!("{}{} As {}{}", short(&v.name), if v.dims.is_some() { "()" } else { "" }, if v.new_object { "New " } else { "" }, short(ty));
-        self.add(&v.name, kind, ty, scope, line, public, signature);
+        self.add(&v.name, kind, ty, scope, (line, public), signature);
     }
     fn locals(&mut self, lines: &[Line], scope: &str, depth: usize) {
         if depth > 64 {
@@ -75,7 +78,7 @@ impl Symbols {
                 }
                 Stmt::Const(cs) => {
                     for (n, _) in cs {
-                        self.add(n, "local-constant", "Variant", scope, l.line, false, format!("Const {}", short(n)));
+                        self.add(n, "local-constant", "Variant", scope, (l.line, false), format!("Const {}", short(n)));
                     }
                 }
                 Stmt::If { branches, otherwise } => {
@@ -122,8 +125,7 @@ impl Program {
                 kind,
                 ty,
                 "",
-                p.line,
-                p.public,
+                (p.line, p.public),
                 format!("{kind} {}({}){}", short(&p.name), params(&p.params), if ty.is_empty() { String::new() } else { format!(" As {}", short(ty)) }),
             );
             for q in &p.params {
@@ -132,8 +134,7 @@ impl Program {
                     "parameter",
                     q.ty.as_deref().unwrap_or("Variant"),
                     &p.name,
-                    p.line,
-                    false,
+                    (p.line, false),
                     format!("{} As {}", short(&q.name), short(q.ty.as_deref().unwrap_or("Variant"))),
                 );
             }
@@ -143,25 +144,25 @@ impl Program {
             out.var(v, "variable", "", 0, *public);
         }
         for (n, _, public) in &m.consts {
-            out.add(n, "constant", "Variant", "", 0, *public, format!("Const {}", short(n)));
+            out.add(n, "constant", "Variant", "", (0, *public), format!("Const {}", short(n)));
         }
         for r in &m.records {
-            out.add(&r.name, "Type", &r.name, "", 0, r.public, format!("Type {}", short(&r.name)));
+            out.add(&r.name, "Type", &r.name, "", (0, r.public), format!("Type {}", short(&r.name)));
             for f in &r.fields {
                 out.var(f, "field", &r.name, 0, r.public);
             }
         }
         for (n, public, members) in &m.enums {
-            out.add(n, "Enum", n, "", 0, *public, format!("Enum {}", short(n)));
+            out.add(n, "Enum", n, "", (0, *public), format!("Enum {}", short(n)));
             for member in members {
-                out.add(member, "enum-member", n, "", 0, *public, format!("{}.{}", short(n), short(member)));
+                out.add(member, "enum-member", n, "", (0, *public), format!("{}.{}", short(n), short(member)));
             }
         }
         for (n, ps) in &m.events {
-            out.add(n, "Event", "", "", 0, true, format!("Event {}({})", short(n), params(ps)));
+            out.add(n, "Event", "", "", (0, true), format!("Event {}({})", short(n), params(ps)));
         }
         for d in &m.declares {
-            out.add(&d.name, "Declare", d.ret_ty.as_deref().unwrap_or(""), "", 0, d.public, format!("Declare {}({})", short(&d.name), params(&d.params)));
+            out.add(&d.name, "Declare", d.ret_ty.as_deref().unwrap_or(""), "", (0, d.public), format!("Declare {}({})", short(&d.name), params(&d.params)));
         }
         *budget = budget.saturating_sub(out.rows.len());
         json!({"symbols":out.rows,"symbolsTruncated":out.truncated,"symbolsVersion":1})

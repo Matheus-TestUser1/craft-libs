@@ -3,7 +3,9 @@
 
 mod control;
 mod typechars;
-use super::ast::*;
+use super::ast::{
+    Arg, BinOp, CaseTest, ExitKind, Expr, Line, ModuleAst, NativeDecl, OnError, Param, PrintItem, Proc, ProcKind, RecordDecl, Stmt, UnOp, VarDecl,
+};
 use super::lexer::{Tok, Token, lex};
 
 pub type PResult<T> = Result<T, (u32, String)>;
@@ -701,6 +703,57 @@ impl Parser {
         Ok(items)
     }
 
+    fn file_open_statement(&mut self) -> PResult<Stmt> {
+        self.pos += 1;
+        let path = self.expr()?;
+        self.expect_kw("for")?;
+        let mode = self.ident()?.to_ascii_lowercase();
+        if !matches!(mode.as_str(), "binary" | "random" | "input" | "output" | "append") {
+            return self.err("Expected Binary, Random, Input, Output or Append");
+        }
+        let access = if self.eat_kw("access") {
+            let a = self.ident()?.to_ascii_lowercase();
+            if a == "read" && self.eat_kw("write") {
+                "readwrite".into()
+            } else if matches!(a.as_str(), "read" | "write") {
+                a
+            } else {
+                return self.err("Expected Read or Write");
+            }
+        } else {
+            match mode.as_str() {
+                "input" => "read",
+                "output" | "append" => "write",
+                _ => "readwrite",
+            }
+            .into()
+        };
+        // [lock] between [Access] and As: Shared, Lock Read [Write] or Lock Write.
+        let lock = if self.eat_kw("shared") {
+            "shared".to_string()
+        } else if self.eat_kw("lock") {
+            if self.eat_kw("read") {
+                if self.eat_kw("write") { "lockreadwrite" } else { "lockread" }.to_string()
+            } else if self.eat_kw("write") {
+                "lockwrite".to_string()
+            } else {
+                return self.err("Expected Read or Write");
+            }
+        } else {
+            "shared".to_string()
+        };
+        self.expect_kw("as")?;
+        self.eat(&Tok::Hash);
+        let number = self.expr()?;
+        let length = if self.eat_kw("len") {
+            self.expect(&Tok::Op("="), "=")?;
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        Ok(Stmt::FileOpen { path, number, mode, access, lock, length })
+    }
+
     fn statement(&mut self) -> PResult<Option<Stmt>> {
         let Some(Tok::Ident(word)) = self.peek().cloned() else {
             if self.peek() == Some(&Tok::Dot) {
@@ -710,56 +763,7 @@ impl Parser {
         };
         let w = word.to_ascii_lowercase();
         Ok(Some(match w.as_str() {
-            "open" => {
-                self.pos += 1;
-                let path = self.expr()?;
-                self.expect_kw("for")?;
-                let mode = self.ident()?.to_ascii_lowercase();
-                if !matches!(mode.as_str(), "binary" | "random" | "input" | "output" | "append") {
-                    return self.err("Expected Binary, Random, Input, Output or Append");
-                }
-                let access = if self.eat_kw("access") {
-                    let a = self.ident()?.to_ascii_lowercase();
-                    if a == "read" && self.eat_kw("write") {
-                        "readwrite".into()
-                    } else if matches!(a.as_str(), "read" | "write") {
-                        a
-                    } else {
-                        return self.err("Expected Read or Write");
-                    }
-                } else {
-                    match mode.as_str() {
-                        "input" => "read",
-                        "output" | "append" => "write",
-                        _ => "readwrite",
-                    }
-                    .into()
-                };
-                // [lock] between [Access] and As: Shared, Lock Read [Write] or Lock Write.
-                let lock = if self.eat_kw("shared") {
-                    "shared".to_string()
-                } else if self.eat_kw("lock") {
-                    if self.eat_kw("read") {
-                        if self.eat_kw("write") { "lockreadwrite" } else { "lockread" }.to_string()
-                    } else if self.eat_kw("write") {
-                        "lockwrite".to_string()
-                    } else {
-                        return self.err("Expected Read or Write");
-                    }
-                } else {
-                    "shared".to_string()
-                };
-                self.expect_kw("as")?;
-                self.eat(&Tok::Hash);
-                let number = self.expr()?;
-                let length = if self.eat_kw("len") {
-                    self.expect(&Tok::Op("="), "=")?;
-                    Some(self.expr()?)
-                } else {
-                    None
-                };
-                Stmt::FileOpen { path, number, mode, access, lock, length }
-            }
+            "open" => self.file_open_statement()?,
             "lock" | "unlock" => {
                 self.pos += 1;
                 self.eat(&Tok::Hash);

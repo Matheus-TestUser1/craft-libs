@@ -1,6 +1,8 @@
 //! Bounded user-defined value types. Copying a record copies its fields and array data;
 //! object references inside it retain their usual identities.
-use super::*;
+use super::{
+    Array, HashMap, Interp, R, Rc, RecordDecl, RefCell, Slot, Ty, Value, VarDecl, VbaError, X, array_slot, coerce, compile_err, default_of, slot, ty_of,
+};
 use crate::vba::value::Record;
 
 impl<'a> Interp<'a> {

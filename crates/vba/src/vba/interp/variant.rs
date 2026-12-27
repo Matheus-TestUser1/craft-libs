@@ -1,5 +1,5 @@
 //! Deep value copying and public object module UDT boxing with retained type identity.
-use super::*;
+use super::{Arg, Interp, Obj, Ty, Value, VbaError, X, builtins};
 impl Interp<'_> {
     pub(super) fn public_record(&self, mi: usize, name: &str) -> bool {
         self.classes.contains(&mi)

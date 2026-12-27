@@ -78,6 +78,141 @@ fn single_effective(a: &Value, b: &Value) -> bool {
     (matches!(a, Value::Single(_)) || matches!(b, Value::Single(_))) && small(a) && small(b)
 }
 
+fn decimal_arithmetic(op: BinOp, a: &Value, b: &Value) -> R<Value> {
+    use BinOp::*;
+    let (x, y) = (a.to_decimal()?, b.to_decimal()?);
+    if op == Div && y.is_zero() {
+        return Err(VbaError::new(if x.is_zero() { 6 } else { 11 }));
+    }
+    let value = match op {
+        Add => return super::decimal::add(x, y, false).map(Value::Decimal),
+        Sub => return super::decimal::add(x, y, true).map(Value::Decimal),
+        Mul => x.checked_mul(y),
+        _ => x.checked_div(y),
+    };
+    value.map(Value::Decimal).ok_or(VbaError::new(6))
+}
+
+fn single_arithmetic(op: BinOp, a: &Value, b: &Value) -> R<Value> {
+    use BinOp::*;
+    let (x, y) = (a.to_single()?, b.to_single()?);
+    if op == Div && y == 0.0 {
+        return Err(VbaError::new(if x == 0.0 { 6 } else { 11 }));
+    }
+    let n = match op {
+        Add => x + y,
+        Sub => x - y,
+        Mul => x * y,
+        _ => x / y,
+    };
+    super::single::finite(n).map(Value::Single)
+}
+
+fn mixed_arithmetic(op: BinOp, a: &Value, b: &Value) -> R<Value> {
+    use BinOp::*;
+    let currency = matches!(a, Value::Currency(_)) || matches!(b, Value::Currency(_));
+    let float_product =
+        op == Mul && (matches!(a, Value::Single(_) | Value::Double(_) | Value::Str(_)) || matches!(b, Value::Single(_) | Value::Double(_) | Value::Str(_)));
+    if currency && !float_product && !matches!(a, Value::Date(_)) && !matches!(b, Value::Date(_)) {
+        let (a, b) = (a.to_currency()?, b.to_currency()?);
+        return match op {
+            Add => a.checked_add(b),
+            Sub => a.checked_sub(b),
+            _ => a.checked_mul(b),
+        }
+        .map(Value::Currency);
+    }
+    let ((x, ra), (y, rb)) = (num_operand(a)?, num_operand(b)?);
+    let r = pair_rank(a, b, ra, rb);
+    let v = match op {
+        Add => x + y,
+        Sub => x - y,
+        _ => x * y,
+    };
+    // A Date minus a Date is a number of days.
+    let r = if (op == Sub && ra == 4 && rb == 4) || (r == 4 && op == Mul) { 3 } else { r };
+    typed(v, r)
+}
+
+fn single_integral(op: BinOp, a: &Value, b: &Value) -> R<Value> {
+    use BinOp::*;
+    let small = matches!(a, Value::Int(_) | Value::Bool(_)) || matches!(b, Value::Int(_) | Value::Bool(_));
+    let integral = |v: &Value| -> R<i64> { if small { v.to_i16().map(i64::from) } else { v.to_i32().map(i64::from) } };
+    let (x, y) = (integral(a)?, integral(b)?);
+    if y == 0 {
+        return Err(VbaError::new(11));
+    }
+    let result = if op == IntDiv { x / y } else { x % y };
+    if small {
+        i16::try_from(result).map(Value::Int).map_err(|_| VbaError::new(6))
+    } else {
+        i32::try_from(result).map(Value::Long).map_err(|_| VbaError::new(6))
+    }
+}
+
+fn integral_arithmetic(op: BinOp, a: &Value, b: &Value) -> R<Value> {
+    use BinOp::*;
+    if matches!(a, Value::Currency(_) | Value::Decimal(_)) || matches!(b, Value::Currency(_) | Value::Decimal(_)) {
+        let (x, y) = (i64::from(a.to_i32()?), i64::from(b.to_i32()?));
+        if y == 0 {
+            return Err(VbaError::new(11));
+        }
+        return i32::try_from(if op == IntDiv { x / y } else { x % y }).map(Value::Long).map_err(|_| VbaError::new(6));
+    }
+    let ((x, ra), (y, rb)) = (num_operand(a)?, num_operand(b)?);
+    let (x, y) = (round_half_even(x), round_half_even(y));
+    if y == 0.0 {
+        return Err(VbaError::new(11));
+    }
+    let v = if op == IntDiv { (x / y).trunc() } else { x % y };
+    // Integer when both are Integer-sized, else Long (Doubles are rounded to Long first).
+    typed(v, ra.max(rb).min(2))
+}
+
+fn logical(op: BinOp, a: &Value, b: &Value, null: bool) -> R<Value> {
+    use BinOp::*;
+    if let (Value::Bool(x), Value::Bool(y)) = (a, b) {
+        return Ok(Value::Bool(match op {
+            And => *x && *y,
+            Or => *x || *y,
+            Xor => x != y,
+            Eqv => x == y,
+            _ => !*x || *y,
+        }));
+    }
+    if null {
+        return super::ops_context::logical_null(op, a, b);
+    }
+    if let (Value::Byte(x), Value::Byte(y)) = (a, b) {
+        return Ok(Value::Byte(match op {
+            And => x & y,
+            Or => x | y,
+            Xor => x ^ y,
+            Eqv => !(x ^ y),
+            _ => !x | y,
+        }));
+    }
+    if matches!(a, Value::LongLong(_)) || matches!(b, Value::LongLong(_)) {
+        let (x, y) = (a.to_wide()?, b.to_wide()?);
+        return Ok(Value::LongLong(match op {
+            And => x & y,
+            Or => x | y,
+            Xor => x ^ y,
+            Eqv => !(x ^ y),
+            _ => !x | y,
+        }));
+    }
+    let (x, y) = (a.to_i32()?, b.to_i32()?);
+    let v = match op {
+        And => x & y,
+        Or => x | y,
+        Xor => x ^ y,
+        Eqv => !(x ^ y),
+        _ => !x | y,
+    };
+    Ok(if rank(a).max(rank(b)) == 1 { int_value(f64::from(v)) } else { Value::Long(v) })
+}
+
 pub fn binary(op: BinOp, a: &Value, b: &Value, compare_text: bool) -> R<Value> {
     use BinOp::*;
     if matches!(a, Value::Error(_)) || matches!(b, Value::Error(_)) {
@@ -102,31 +237,9 @@ pub fn binary(op: BinOp, a: &Value, b: &Value, compare_text: bool) -> R<Value> {
                     || !matches!(a, Value::Double(_) | Value::Str(_) | Value::Currency(_) | Value::Date(_))
                         && !matches!(b, Value::Double(_) | Value::Str(_) | Value::Currency(_) | Value::Date(_))) =>
         {
-            let (x, y) = (a.to_decimal()?, b.to_decimal()?);
-            if op == Div && y.is_zero() {
-                return Err(VbaError::new(if x.is_zero() { 6 } else { 11 }));
-            }
-            let value = match op {
-                Add => return super::decimal::add(x, y, false).map(Value::Decimal),
-                Sub => return super::decimal::add(x, y, true).map(Value::Decimal),
-                Mul => x.checked_mul(y),
-                _ => x.checked_div(y),
-            };
-            value.map(Value::Decimal).ok_or(VbaError::new(6))
+            decimal_arithmetic(op, a, b)
         }
-        Add | Sub | Mul | Div if single_effective(a, b) => {
-            let (x, y) = (a.to_single()?, b.to_single()?);
-            if op == Div && y == 0.0 {
-                return Err(VbaError::new(if x == 0.0 { 6 } else { 11 }));
-            }
-            let n = match op {
-                Add => x + y,
-                Sub => x - y,
-                Mul => x * y,
-                _ => x / y,
-            };
-            super::single::finite(n).map(Value::Single)
-        }
+        Add | Sub | Mul | Div if single_effective(a, b) => single_arithmetic(op, a, b),
         Add | Sub | Mul
             if (matches!(a, Value::LongLong(_)) || matches!(b, Value::LongLong(_)))
                 && !matches!(a, Value::Single(_) | Value::Double(_) | Value::Date(_) | Value::Currency(_) | Value::Str(_))
@@ -141,30 +254,7 @@ pub fn binary(op: BinOp, a: &Value, b: &Value, compare_text: bool) -> R<Value> {
             .map(Value::LongLong)
             .ok_or(VbaError::new(6))
         }
-        Add | Sub | Mul => {
-            let currency = matches!(a, Value::Currency(_)) || matches!(b, Value::Currency(_));
-            let float_product = op == Mul
-                && (matches!(a, Value::Single(_) | Value::Double(_) | Value::Str(_)) || matches!(b, Value::Single(_) | Value::Double(_) | Value::Str(_)));
-            if currency && !float_product && !matches!(a, Value::Date(_)) && !matches!(b, Value::Date(_)) {
-                let (a, b) = (a.to_currency()?, b.to_currency()?);
-                return match op {
-                    Add => a.checked_add(b),
-                    Sub => a.checked_sub(b),
-                    _ => a.checked_mul(b),
-                }
-                .map(Value::Currency);
-            }
-            let ((x, ra), (y, rb)) = (num_operand(a)?, num_operand(b)?);
-            let r = pair_rank(a, b, ra, rb);
-            let v = match op {
-                Add => x + y,
-                Sub => x - y,
-                _ => x * y,
-            };
-            // A Date minus a Date is a number of days.
-            let r = if (op == Sub && ra == 4 && rb == 4) || (r == 4 && op == Mul) { 3 } else { r };
-            typed(v, r)
-        }
+        Add | Sub | Mul => mixed_arithmetic(op, a, b),
         Div => {
             let ((x, _), (y, _)) = (num_operand(a)?, num_operand(b)?);
             if y == 0.0 {
@@ -179,37 +269,8 @@ pub fn binary(op: BinOp, a: &Value, b: &Value, compare_text: bool) -> R<Value> {
             }
             (if op == IntDiv { x.checked_div(y) } else { x.checked_rem(y) }).map(Value::LongLong).ok_or(VbaError::new(6))
         }
-        IntDiv | Mod if matches!(a, Value::Single(_)) || matches!(b, Value::Single(_)) => {
-            let small = matches!(a, Value::Int(_) | Value::Bool(_)) || matches!(b, Value::Int(_) | Value::Bool(_));
-            let integral = |v: &Value| -> R<i64> { if small { v.to_i16().map(i64::from) } else { v.to_i32().map(i64::from) } };
-            let (x, y) = (integral(a)?, integral(b)?);
-            if y == 0 {
-                return Err(VbaError::new(11));
-            }
-            let result = if op == IntDiv { x / y } else { x % y };
-            if small {
-                i16::try_from(result).map(Value::Int).map_err(|_| VbaError::new(6))
-            } else {
-                i32::try_from(result).map(Value::Long).map_err(|_| VbaError::new(6))
-            }
-        }
-        IntDiv | Mod => {
-            if matches!(a, Value::Currency(_) | Value::Decimal(_)) || matches!(b, Value::Currency(_) | Value::Decimal(_)) {
-                let (x, y) = (i64::from(a.to_i32()?), i64::from(b.to_i32()?));
-                if y == 0 {
-                    return Err(VbaError::new(11));
-                }
-                return i32::try_from(if op == IntDiv { x / y } else { x % y }).map(Value::Long).map_err(|_| VbaError::new(6));
-            }
-            let ((x, ra), (y, rb)) = (num_operand(a)?, num_operand(b)?);
-            let (x, y) = (round_half_even(x), round_half_even(y));
-            if y == 0.0 {
-                return Err(VbaError::new(11));
-            }
-            let v = if op == IntDiv { (x / y).trunc() } else { x % y };
-            // Integer when both are Integer-sized, else Long (Doubles are rounded to Long first).
-            typed(v, ra.max(rb).min(2))
-        }
+        IntDiv | Mod if matches!(a, Value::Single(_)) || matches!(b, Value::Single(_)) => single_integral(op, a, b),
+        IntDiv | Mod => integral_arithmetic(op, a, b),
         Pow => {
             let ((x, _), (y, _)) = (num_operand(a)?, num_operand(b)?);
             if x < 0.0 && y.fract() != 0.0 {
@@ -246,48 +307,7 @@ pub fn binary(op: BinOp, a: &Value, b: &Value, compare_text: bool) -> R<Value> {
             (Value::Object(_), Value::Nothing) | (Value::Nothing, Value::Object(_)) => false,
             _ => return Err(VbaError::new(424)),
         })),
-        And | Or | Xor | Eqv | Imp => {
-            if let (Value::Bool(x), Value::Bool(y)) = (a, b) {
-                return Ok(Value::Bool(match op {
-                    And => *x && *y,
-                    Or => *x || *y,
-                    Xor => x != y,
-                    Eqv => x == y,
-                    _ => !*x || *y,
-                }));
-            }
-            if null {
-                return super::ops_context::logical_null(op, a, b);
-            }
-            if let (Value::Byte(x), Value::Byte(y)) = (a, b) {
-                return Ok(Value::Byte(match op {
-                    And => x & y,
-                    Or => x | y,
-                    Xor => x ^ y,
-                    Eqv => !(x ^ y),
-                    _ => !x | y,
-                }));
-            }
-            if matches!(a, Value::LongLong(_)) || matches!(b, Value::LongLong(_)) {
-                let (x, y) = (a.to_wide()?, b.to_wide()?);
-                return Ok(Value::LongLong(match op {
-                    And => x & y,
-                    Or => x | y,
-                    Xor => x ^ y,
-                    Eqv => !(x ^ y),
-                    _ => !x | y,
-                }));
-            }
-            let (x, y) = (a.to_i32()?, b.to_i32()?);
-            let v = match op {
-                And => x & y,
-                Or => x | y,
-                Xor => x ^ y,
-                Eqv => !(x ^ y),
-                _ => !x | y,
-            };
-            Ok(if rank(a).max(rank(b)) == 1 { int_value(f64::from(v)) } else { Value::Long(v) })
-        }
+        And | Or | Xor | Eqv | Imp => logical(op, a, b, null),
     }
 }
 

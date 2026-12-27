@@ -1,5 +1,5 @@
 //! Bounded, side-effect-free stored-value trees. Cycles are path-local and never dereferenced.
-use super::*;
+use super::{BTreeSet, Interp, Json, Obj, Rc, Value, clipped, inspect, json};
 fn put(out: &mut Json, key: &str, value: Json) {
     if let Some(o) = out.as_object_mut() {
         o.insert(key.into(), value);
