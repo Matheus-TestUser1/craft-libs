@@ -482,7 +482,7 @@ mod tests {
     use super::*;
     #[test]
     fn containers_keep_preorder_parents_page_visibility_and_local_coordinates() {
-        let source = include_str!("../../../examples/vba/ContainerDemo.frm");
+        let source = include_str!("../fixtures/ContainerDemo.frm");
         let mut f = Form::parse(source).unwrap();
         let index = |f: &Form, n: &str| f.controls.iter().position(|c| c.name == n).unwrap();
         assert_eq!(f.controls[index(&f, "Retail")].parent.as_deref(), Some("Customers"));
