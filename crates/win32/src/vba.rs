@@ -5,7 +5,10 @@
 //! https://learn.microsoft.com/en-us/windows/win32/api/oaidl/nf-oaidl-idispatch-invoke
 //! WinSafe remains an unmodified crates.io dependency. No SDK source is vendored.
 use std::{ffi::c_void, fs::File, mem::ManuallyDrop, os::windows::io::AsRawHandle};
-use winsafe::{self as w, co, prelude::*};
+use winsafe::{
+    self as w, co,
+    prelude::{ole_IUnknown, oleaut_IDispatch},
+};
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -268,7 +271,7 @@ pub fn invoke_put_indexed(object: &w::IDispatch, name: &str, indexes: &[&Value],
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Value, co};
     #[test]
     fn nothing_round_trip_keeps_null_separate_from_empty() {
         let value = Value::nothing();
