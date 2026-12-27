@@ -21,7 +21,6 @@ impl Drop for Worker {
     }
 }
 
-#[allow(clippy::disallowed_methods)] // Native-only module: the clock cannot trap on wasm.
 fn timed<T>(reader: &Receiver<T>, until: Instant, cancelled: &AtomicBool) -> Result<T, String> {
     loop {
         if cancelled.load(Ordering::Relaxed) {
@@ -78,7 +77,6 @@ fn request_timeout(
     request_command(&mut Command::new(executable), method, params, host, timeout, &AtomicBool::new(false))
 }
 
-#[allow(clippy::disallowed_methods)] // This process client is compiled only for native targets.
 fn request_command(
     command: &mut Command,
     method: &str,

@@ -22,7 +22,6 @@ pub struct Client {
     reader: Receiver<std::result::Result<Json, String>>,
     next: u64,
 }
-#[allow(clippy::disallowed_methods)] // Native-only module; no clock is read on WASM.
 fn receive<T>(r: &Receiver<T>, until: Instant) -> Result<T> {
     r.recv_timeout(until.checked_duration_since(Instant::now()).ok_or_else(|| Error::new(462, "COM broker timed out"))?)
         .map_err(|_| Error::new(462, "COM broker disconnected or timed out"))
@@ -87,7 +86,6 @@ impl Client {
         }
         Ok((client, platform))
     }
-    #[allow(clippy::disallowed_methods)] // Native-only process deadline.
     pub fn request(&mut self, mut p: Json) -> Result<Json> {
         if !p.is_object() {
             return Err(Error::new(5, "COM request must be an object"));
