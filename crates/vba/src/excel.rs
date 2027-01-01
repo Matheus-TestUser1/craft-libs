@@ -1040,10 +1040,14 @@ impl Excel {
             }
 
             // A worksheet.
-            (XlObj::Worksheet(s), "name") => Ok(Value::str(self.sheets.get(*s).cloned().unwrap_or_default())),
+            (XlObj::Worksheet(s), "name") => {
+                let name = self.sheets.get(*s).filter(|name| !name.starts_with('\0')).ok_or(VbaError::new(1004))?;
+                Ok(Value::str(name.clone()))
+            }
             (XlObj::Worksheet(s), "index") => {
                 let out = self.load(host, self.sheet_path(*s), &["position"])?;
-                Ok(Value::Long(out.get("position").and_then(Json::as_i64).unwrap_or(0) as i32 + 1))
+                let index = out.get("position").and_then(Json::as_u64).and_then(|n| i32::try_from(n).ok()).and_then(|n| n.checked_add(1));
+                Ok(Value::Long(index.ok_or(VbaError::new(1004))?))
             }
             (XlObj::Worksheet(s), "range") => obj(self.range_object(host, *s, args)?),
             (XlObj::Worksheet(s), "cells") => obj(Excel::cells(Excel::whole_sheet(*s), args)?),
@@ -1069,7 +1073,16 @@ impl Excel {
             }
             (XlObj::Worksheet(s), "delete") => {
                 self.flush(host)?;
-                self.call_host(host, self.sheet_path(*s), "delete", Vec::new())?;
+                let out = self.call_host(host, self.sheet_path(*s), "delete", Vec::new())?;
+                // Keep the slot as a tombstone: existing objects (including
+                // ranges) must never resolve to a new sheet with the same name.
+                // GridCraft supplies the persistent UID for checkpoint rebinding.
+                if let Some(slot) = self.sheets.get_mut(*s) {
+                    *slot = match out.get("sheetUid").and_then(Json::as_u64) {
+                        Some(uid) => format!("\0deleted:{uid}"),
+                        None => format!("\0deleted-local:{s}"),
+                    };
+                }
                 self.forget();
                 Ok(Value::Empty)
             }

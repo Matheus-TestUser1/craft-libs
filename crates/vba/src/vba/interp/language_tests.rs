@@ -676,3 +676,27 @@ End Sub"#)
     .unwrap();
     assert_eq!(b.get("Sheet1", "A1"), json!(42));
 }
+
+#[test]
+fn explicit_recursive_calls_keep_each_function_result_slot() {
+    let b = run(r#"
+Option Explicit
+Private Function Factorial(ByVal n As Long) As Long
+    Factorial = 1
+    If n > 1 Then Factorial = n * Factorial(n - 1)
+End Function
+Public Function SumDown(ByVal n As Long) As Long
+    SumDown = n
+    If n > 0 Then SumDown = SumDown + SumDown(n - 1)
+End Function
+Sub Main()
+    Range("A1").Value = Factorial(5)
+    Range("A2").Value = SumDown(5)
+    Range("A3").Value = Factorial(0)
+End Sub
+"#)
+    .unwrap();
+    assert_eq!(b.get("Sheet1", "A1"), json!(120));
+    assert_eq!(b.get("Sheet1", "A2"), json!(15));
+    assert_eq!(b.get("Sheet1", "A3"), json!(1));
+}
